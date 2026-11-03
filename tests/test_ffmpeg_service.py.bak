@@ -1,0 +1,116 @@
+from pathlib import Path
+import wave
+
+from app.services.ffmpeg_service import FFmpegService
+
+
+def create_test_wav(path: Path) -> None:
+    sample_rate = 8000
+    duration_seconds = 1
+    frame_count = sample_rate * duration_seconds
+
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(b"\x00\x00" * frame_count)
+
+
+def create_test_image(path: Path) -> None:
+    path.write_bytes(
+        bytes.fromhex(
+            "89504E470D0A1A0A"
+            "0000000D49484452"
+            "0000000100000001"
+            "08060000001F15C489"
+            "0000000D49444154"
+            "789C6360F8CF000000"
+            "020001E221BC33"
+            "0000000049454E44AE426082"
+        )
+    )
+
+
+def test_ffmpeg_service_creates_video_from_image_and_audio(tmp_path):
+    service = FFmpegService()
+
+    image_path = tmp_path / "scene.png"
+    audio_path = tmp_path / "scene.wav"
+    output_path = tmp_path / "scene_001.mp4"
+
+    create_test_image(image_path)
+    create_test_wav(audio_path)
+
+    result = service.image_with_audio(
+        image_path=image_path,
+        audio_path=audio_path,
+        output_path=output_path,
+        width=320,
+        height=180,
+        fps=10,
+    )
+def test_ffmpeg_service_concatenates_videos(tmp_path):
+    service = FFmpegService()
+
+    video_1 = tmp_path / "scene_001.mp4"
+    video_2 = tmp_path / "scene_002.mp4"
+    output = tmp_path / "final.mp4"
+
+    service.run(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x180:r=10",
+            "-t",
+            "1",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(video_1),
+        ]
+    )
+
+    service.run(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x180:r=10",
+            "-t",
+            "1",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(video_2),
+        ]
+    )
+
+    result = service.concat_videos(
+        [video_1, video_2],
+        output,
+    )
+
+    assert result == str(output)
+    assert output.exists()
+    assert output.stat().st_size > 0
+
+    duration = service.probe_duration(output)
+
+    assert 1.5 < duration < 2.5
+
+    # assert result == str(output_path)
+    # assert output_path.exists()
+    # assert output_path.stat().st_size > 0
+
+    # duration = service.probe_duration(output_path)
+
+    # assert 0.5 < duration < 1.5

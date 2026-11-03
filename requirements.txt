@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+httpx
+beautifulsoup4
+trafilatura
+groq
+python-dotenv
+pytest
+pypdf
+python-multipart
+huggingface_hub
+edge-tts
+piper-tts
+Pillow

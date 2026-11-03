@@ -1,0 +1,15 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+
+data/*.db
+data/raw/*
+data/processed/*
+data/temp/*
+
+*.log
+
+models/
+node_modules/
