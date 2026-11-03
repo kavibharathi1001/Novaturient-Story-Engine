@@ -65,6 +65,27 @@ class GroqProvider(LLMProvider):
 
         return float(self.rate_limit_wait)
 
+    def _is_daily_quota_exhausted(
+        self,
+        error: Exception,
+    ) -> bool:
+        """Identify daily token/request quota exhaustion."""
+        message = str(error).lower()
+
+        daily_indicators = (
+            "tokens per day",
+            "requests per day",
+            "daily token limit",
+            "daily request limit",
+            "per day (tpd)",
+            "tpd limit",
+        )
+
+        return any(
+            indicator in message
+            for indicator in daily_indicators
+        )
+
     def generate_structured(
         self,
         prompt: str,
@@ -188,6 +209,15 @@ Original task:
                     f"status={getattr(exc, 'status_code', None)}, "
                     f"error={detail}"
                 )
+
+                # Daily quota cannot be recovered by waiting
+                # for a short TPM retry window.
+                if self._is_daily_quota_exhausted(exc):
+                    raise RuntimeError(
+                        "Groq daily quota exhausted. "
+                        "No further API retries were attempted. "
+                        f"Provider error: {detail}"
+                    ) from exc
 
                 if attempt >= self.max_attempts:
                     raise RuntimeError(
