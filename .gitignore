@@ -27,3 +27,9 @@ tmp/
 
 # Python environments
 venv/
+
+# Local development tools
+tools/
+
+# Temporary patch scripts
+patch_*.py
