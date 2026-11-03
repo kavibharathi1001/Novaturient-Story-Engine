@@ -13,3 +13,17 @@ data/temp/*
 
 models/
 node_modules/
+# Backup files
+*.bak
+*.backup
+*.before_*
+
+# Generated media
+output/
+outputs/
+artifacts/
+temp/
+tmp/
+
+# Python environments
+venv/
