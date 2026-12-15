@@ -6,15 +6,28 @@
 
 **Tamil-First Multi-Agent AI Story & Cartoon Production Studio**
 
-[[https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white]](#quick-start)
-[[https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white]](#api--real-time-sse-reference)
-[[https://img.shields.io/badge/Pytest-273%20Passed-2EA44F]](#verification--testing)
-[[https://img.shields.io/badge/Runtime-CPU%20Friendly%20(8GB%20RAM]-F59E0B)](#hardware-efficiency--graceful-degradation)
-[[https://img.shields.io/badge/Copyright-%C2%A9%202026%20Kavibharathi-111827]](#author)
+<p>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.13-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.13" /></a>
+  <a href="#api--real-time-sse-reference"><img src="https://img.shields.io/badge/FastAPI-Async%20SSE-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI Async SSE" /></a>
+  <a href="#verification--testing"><img src="https://img.shields.io/badge/Pytest-273%20Passed-2EA44F?style=flat" alt="Pytest 273 Passed" /></a>
+  <a href="#hardware-efficiency--graceful-degradation"><img src="https://img.shields.io/badge/Runtime-CPU%20First%208GB%20RAM-F59E0B?style=flat" alt="CPU First 8GB RAM" /></a>
+  <a href="#author"><img src="https://img.shields.io/badge/Copyright-%C2%A9%202026%20Kavibharathi-111827?style=flat" alt="Copyright 2026 Kavibharathi" /></a>
+</p>
 
 *Deterministic multi-agent orchestration that transforms raw text, web URLs, or `.pdf` storybooks into narrated, animated Tamil YouTube Shorts (`60–120s`) and episodic cartoon stories (`7–9 min`)—engineered to run reliably on consumer CPU hardware.*
 
+<br />
+
+<img src="readmeassets/studio-ui.jpg" alt="Novaturient Story Engine Live Studio UI" width="100%" />
+
 </div>
+
+---
+
+## Sample Generated Output
+
+- **Tamil Cartoon Short (End-to-End Pipeline Output)**: [Watch Sample MP4 (`readmeassets/demo-short.mp4`)](readmeassets/demo-short.mp4)
+  <!-- Optional: Drag & drop your .mp4 in the GitHub web editor below this line to render an inline playable video player -->
 
 ---
 
@@ -31,7 +44,7 @@ Most AI storytelling demos wrap a single LLM prompt around an image API and fail
   - **`standard`**: Multi-act episodic cartoon format (`7–9 min`).
 - **Live Zero-Build Studio UI (`/novaturient` & `/studio`)**: Dark-mode 3-column workspace with live SSE progress, scene-level Tamil script & visual editor, AI scene rewrite, Director Beat-Approval Gate, Character Vault, QA drawer, and selective re-render controls.
 - **CPU-First, Offline-Resilient**: Built and verified on Windows, Python 3.13, Intel i3 CPU, 8 GB RAM, and **no discrete GPU**, with pluggable cloud providers (`Pollinations FLUX`, `NVIDIA NIM`, optional `Colab Wan` hero-scene bridge) and full offline fallbacks (`StorybookImageProvider`, local `Piper` Tamil ONNX TTS, `FFmpeg` Ken Burns motion).
-
+  
 ---
 
 ## System Architecture
