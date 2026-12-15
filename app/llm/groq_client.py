@@ -61,10 +61,17 @@ class GroqProvider(LLMProvider):
                 str(settings.groq_tpm_window_seconds),
             )
         )
+        self.tpm_soft_limit_ratio = float(
+            _cfg(
+                "GROQ_TPM_SOFT_LIMIT_RATIO",
+                str(settings.groq_tpm_soft_limit_ratio),
+            )
+        )
         self.tpm_limiter = get_shared_tpm_limiter(
             model=self.model,
             tpm_budget=self.tpm_budget,
             window_seconds=self.tpm_window_seconds,
+            soft_limit_ratio=self.tpm_soft_limit_ratio,
         )
 
     def _get_tpm_limiter(self) -> SlidingWindowTPMLimiter | None:

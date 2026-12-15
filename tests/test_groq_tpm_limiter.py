@@ -25,6 +25,7 @@ def test_requests_within_5000_tpm_proceed_without_waiting():
     limiter = SlidingWindowTPMLimiter(
         tpm_budget=5000,
         window_seconds=60.0,
+        soft_limit_ratio=1.0,
         clock=fake.clock,
         sleeper=fake.sleep,
     )
@@ -63,6 +64,7 @@ def test_reconcile_updates_window_with_actual_usage():
     limiter = SlidingWindowTPMLimiter(
         tpm_budget=5000,
         window_seconds=60.0,
+        soft_limit_ratio=1.0,
         clock=fake.clock,
         sleeper=fake.sleep,
     )
@@ -93,14 +95,14 @@ def test_single_request_larger_than_budget_waits_for_clear_window_without_deadlo
     est_small = limiter.estimate_tokens([{"role": "user", "content": "a" * 300}], 500)
     assert limiter.acquire(est_small) == 0.0
 
-    # Giant prompt (30,000 chars -> 10,000 + 2,000 raw > 5,000 budget) gets capped at 5000.
+    # Giant prompt (30,000 chars -> 10,000 + 2,000 raw > 4,500 effective limit) gets capped at 4500.
     huge_est = limiter.estimate_tokens([{"role": "user", "content": "x" * 30000}], 2000)
-    assert huge_est == 5000
+    assert huge_est == 4500
 
     fake.now = 5.0
     waited = limiter.acquire(huge_est)
     assert waited == pytest.approx(55.25)
-    assert limiter.current_usage() == 5000
+    assert limiter.current_usage() == 4500
 
 
 def test_zero_tpm_budget_bypasses_waiting_completely():
@@ -156,3 +158,21 @@ def test_groq_provider_wires_limiter_acquire_and_reconcile():
     assert res.value == "ok"
     # Pre-call estimate was ~2001, reconciled to exact 900 + 300 = 1200 tokens.
     assert limiter.current_usage() == 1200
+
+
+def test_90_percent_soft_limit_threshold_pauses_until_recovery():
+    fake = FakeClock(initial=10.0)
+    limiter = SlidingWindowTPMLimiter(
+        tpm_budget=8000,
+        window_seconds=60.0,
+        soft_limit_ratio=0.90,
+        clock=fake.clock,
+        sleeper=fake.sleep,
+    )
+
+    assert limiter.acquire(6000) == 0.0
+    fake.now = 20.0
+    # 6000 + 1500 = 7500 > 7200 (90% of 8000) -> must wait until 10.0 + 60.0 + 0.25 = 70.25.
+    waited = limiter.acquire(1500)
+    assert waited == pytest.approx(50.25)
+    assert limiter.current_usage() == 1500

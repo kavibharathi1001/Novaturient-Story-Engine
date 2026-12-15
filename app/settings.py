@@ -89,6 +89,7 @@ class Settings(BaseSettings):
 
     groq_tpm_budget: int = 0
     groq_tpm_window_seconds: float = 60.0
+    groq_tpm_soft_limit_ratio: float = 0.90
 
     # --------------------------------------------------
     # Video animation

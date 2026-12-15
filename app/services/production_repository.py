@@ -12,7 +12,7 @@ from app.schemas.audio_asset import AudioManifest
 from app.schemas.character_bible import CharacterBibleSchema
 from app.schemas.production_story import ProductionScene, ProductionStory
 from app.schemas.video_manifest import VideoManifest
-from app.services.database import get_connection, initialize_database
+from app.services.database import get_connection, initialize_database, run_with_db_retry
 
 
 @dataclass
@@ -194,53 +194,62 @@ class ProductionRepository:
         return saved
 
     def get_by_id(self, production_id: str) -> ProductionRecord | None:
-        connection = get_connection()
-        try:
-            row = connection.execute(
-                """
-                SELECT *
-                FROM productions
-                WHERE production_id = ?
-                """,
-                (production_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._row_to_record(row)
-        finally:
-            connection.close()
+        def _op() -> ProductionRecord | None:
+            connection = get_connection()
+            try:
+                row = connection.execute(
+                    """
+                    SELECT *
+                    FROM productions
+                    WHERE production_id = ?
+                    """,
+                    (production_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                return self._row_to_record(row)
+            finally:
+                connection.close()
+
+        return run_with_db_retry(_op)
 
     def list_by_story_id(self, story_id: str) -> list[ProductionRecord]:
-        connection = get_connection()
-        try:
-            rows = connection.execute(
-                """
-                SELECT *
-                FROM productions
-                WHERE story_id = ?
-                ORDER BY updated_at DESC
-                """,
-                (story_id,),
-            ).fetchall()
-            return [self._row_to_record(row) for row in rows]
-        finally:
-            connection.close()
+        def _op() -> list[ProductionRecord]:
+            connection = get_connection()
+            try:
+                rows = connection.execute(
+                    """
+                    SELECT *
+                    FROM productions
+                    WHERE story_id = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (story_id,),
+                ).fetchall()
+                return [self._row_to_record(row) for row in rows]
+            finally:
+                connection.close()
+
+        return run_with_db_retry(_op)
 
     def list_recent(self, limit: int = 50) -> list[ProductionRecord]:
-        connection = get_connection()
-        try:
-            rows = connection.execute(
-                """
-                SELECT *
-                FROM productions
-                ORDER BY updated_at DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-            return [self._row_to_record(row) for row in rows]
-        finally:
-            connection.close()
+        def _op() -> list[ProductionRecord]:
+            connection = get_connection()
+            try:
+                rows = connection.execute(
+                    """
+                    SELECT *
+                    FROM productions
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                return [self._row_to_record(row) for row in rows]
+            finally:
+                connection.close()
+
+        return run_with_db_retry(_op)
 
     def update_scene(
         self,

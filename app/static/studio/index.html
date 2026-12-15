@@ -1,18 +1,40 @@
 <!DOCTYPE html>
 <html lang="ta">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kadhai Koodu Studio — Live Storyboard & Tamil Script Editor</title>
+  <title>
+    Novaturient Story Engine
+  </title>
+  <link rel="icon" type="image/png" href="/static/studio/novaturient-logo.png" />
+  <link rel="alternate icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/static/studio/styles.css" />
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-badge">கதைக் கூடு</span>
+      <div class="brand-logo-wrap">
+        <img src="/static/studio/novaturient-logo.png" alt="Novaturient Story Engine" class="brand-logo" width="42"
+          height="42" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+        <span class="brand-logo-fallback" aria-hidden="true">
+          <svg viewBox="0 0 42 42" width="42" height="42" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="42" height="42" rx="11" fill="url(#novaturientGrad)" />
+            <path d="M12 29V13l10 11 8-11v16" stroke="#070b14" stroke-width="2.8" stroke-linecap="round"
+              stroke-linejoin="round" />
+            <defs>
+              <linearGradient id="novaturientGrad" x1="0" y1="0" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f59e0b" />
+                <stop offset="1" stop-color="#38bdf8" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+      </div>
       <div>
-        <h1>Kadhai Koodu Story Studio</h1>
-        <p class="subtitle">Tamil Children's Screenplay, Storyboard &amp; Selective Render Workbench</p>
+        <h1>Novaturient Story Engine</h1>
+        <p class="subtitle">Tamil-First AI Story &amp; Cartoon Production Studio</p>
       </div>
     </div>
     <div class="topbar-meta">
@@ -69,13 +91,35 @@
 
         <div class="field-row" id="text-row">
           <label for="story-text">Story Text (Tamil or English)</label>
-          <textarea id="story-text" rows="5" placeholder="ஒரு அழகான தமிழ் கிராமத்தில் அன்பான பாட்டி ஒருவர் வாழ்ந்து வந்தார்..."></textarea>
+          <textarea id="story-text" rows="5"
+            placeholder="ஒரு அழகான தமிழ் கிராமத்தில் அன்பான பாட்டி ஒருவர் வாழ்ந்து வந்தார்..."></textarea>
+        </div>
+
+        <div class="field-row">
+          <label for="story-pdf">Or Upload Story PDF (.pdf)</label>
+          <div class="pdf-upload-row">
+            <input id="story-pdf" type="file" accept=".pdf,application/pdf" />
+            <button id="clear-pdf-btn" type="button" class="btn btn-ghost btn-sm" hidden>Clear</button>
+          </div>
+          <span id="story-pdf-name" class="muted-text small-note"></span>
         </div>
 
         <label class="checkbox-row">
           <input id="rights-confirmed" type="checkbox" checked />
           <span>Rights confirmed for production</span>
         </label>
+
+        <label class="checkbox-row">
+          <input id="pause-after-skeleton" type="checkbox" />
+          <span>Director Beat-Approval Gate (review beats before writing)</span>
+        </label>
+
+        <div class="field-row">
+          <label>Character Vault (Series Continuity)</label>
+          <div id="vault-chips" class="vault-chips">
+            <span class="empty-hint">No saved vault characters yet.</span>
+          </div>
+        </div>
 
         <button id="generate-btn" type="submit" class="btn btn-primary">Generate Story</button>
       </form>
@@ -111,13 +155,22 @@
       <div class="panel-header">
         <div>
           <h2 id="editor-production-title">Storyboard &amp; Tamil Script Editor</h2>
-          <p id="editor-production-meta" class="muted-text">Select a production or generate a new story to begin editing.</p>
+          <p id="editor-production-meta" class="muted-text">Select a production or generate a new story to begin
+            editing.</p>
         </div>
         <div id="validation-summary-pill" class="pill pill-muted">Unvalidated</div>
       </div>
 
       <div id="scene-strip" class="scene-strip">
         <div class="empty-hint">Scenes will appear here once a production is loaded.</div>
+      </div>
+
+      <div id="beat-approval-card" class="card" hidden>
+        <div class="card-title-row">
+          <h3>Director Beat-Approval Gate</h3>
+          <button id="approve-beats-btn" type="button" class="btn btn-primary btn-sm">Approve &amp; Produce</button>
+        </div>
+        <div id="beat-approval-list" class="form-stack"></div>
       </div>
 
       <div id="scene-editor-empty" class="card empty-state">
@@ -193,7 +246,8 @@
         <div class="rewrite-box">
           <label for="rewrite-instruction">AI Rewrite Selected Scene</label>
           <div class="rewrite-row">
-            <input id="rewrite-instruction" type="text" placeholder="e.g., Make the grandmother's dialogue warmer and add sensory garden details" />
+            <input id="rewrite-instruction" type="text"
+              placeholder="e.g., Make the grandmother's dialogue warmer and add sensory garden details" />
             <button id="rewrite-scene-btn" type="button" class="btn btn-secondary">AI Rewrite Scene</button>
           </div>
         </div>
@@ -265,6 +319,11 @@
     </section>
   </main>
 
+  <footer class="studio-footer">
+    <span>&copy; 2026 Kavibharathi &middot; Novaturient Story Engine &middot; Private Local Studio</span>
+  </footer>
+
   <script src="/static/studio/app.js"></script>
 </body>
+
 </html>

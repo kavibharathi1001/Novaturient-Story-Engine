@@ -55,7 +55,7 @@ class StoryFidelityAgent:
     StoryFidelityAgent handles semantic correctness.
     """
 
-    MAX_COMPLETION_TOKENS = 900
+    MAX_COMPLETION_TOKENS = 1800
 
     def __init__(self, llm_provider=None):
         self.llm = llm_provider or GroqProvider()
@@ -226,10 +226,51 @@ or divides an existing canonical event.
 Return ONLY structured JSON matching StoryFidelityResult.
 """
 
-        return self.llm.generate_structured(
-            prompt=prompt,
+        try:
+            return self.llm.generate_structured(
+                prompt=prompt,
+                response_model=StoryFidelityResult,
+                max_completion_tokens=self.MAX_COMPLETION_TOKENS,
+            )
+        except RuntimeError as exc:
+            msg = str(exc).lower()
+            if (
+                "completion-token limit" in msg
+                or "finish_reason=length" in msg
+                or "incomplete response" in msg
+            ):
+                return self._validate_split_checks(canonical, screenplay)
+            raise
+
+    def _validate_split_checks(
+        self,
+        canonical: str,
+        screenplay: str,
+    ) -> StoryFidelityResult:
+        char_prompt = (
+            "Check ONLY Characters, Relationships, Locations, and Ending fidelity.\n"
+            f"CANONICAL:\n{canonical}\n\nSCREENPLAY:\n{screenplay}\n"
+            "Return ONLY StoryFidelityResult JSON."
+        )
+        seq_prompt = (
+            "Check ONLY Major Canonical Events and Story Order (no invented/filler plot).\n"
+            f"CANONICAL:\n{canonical}\n\nSCREENPLAY:\n{screenplay}\n"
+            "Return ONLY StoryFidelityResult JSON."
+        )
+        char_res = self.llm.generate_structured(
+            prompt=char_prompt,
             response_model=StoryFidelityResult,
             max_completion_tokens=self.MAX_COMPLETION_TOKENS,
+        )
+        seq_res = self.llm.generate_structured(
+            prompt=seq_prompt,
+            response_model=StoryFidelityResult,
+            max_completion_tokens=self.MAX_COMPLETION_TOKENS,
+        )
+        return StoryFidelityResult(
+            valid=char_res.valid and seq_res.valid,
+            summary=f"{char_res.summary} | {seq_res.summary}".strip(" |"),
+            issues=[*char_res.issues, *seq_res.issues],
         )
 
     @staticmethod
@@ -238,37 +279,25 @@ Return ONLY structured JSON matching StoryFidelityResult.
     ) -> str:
 
         lines = [
-            f"TITLE: {story.metadata.title}",
-            f"TAMIL_TITLE: "
-            f"{story.metadata.tamil_title or story.metadata.title}",
-            "",
-            "CANONICAL CHARACTERS:",
+            f"TITLE: {story.metadata.title} ({story.metadata.tamil_title or story.metadata.title})",
+            "CHARACTERS: "
+            + ", ".join(
+                f"{c.character_id}:{c.name}({c.role})"
+                for c in story.characters
+            ),
+            "EVENTS:",
         ]
 
-        for character in story.characters:
-            lines.append(
-                f"- {character.character_id}: "
-                f"{character.name} | "
-                f"role={character.role}"
-            )
-
-        lines.append("")
-        lines.append("CANONICAL EVENTS:")
-
         for scene in story.scenes:
-            dialogue = " | ".join(
-                f"{item.character_id}: {item.text}"
-                for item in scene.dialogue
-            )
+            beat = (scene.summary or scene.narration or "").strip()
+            if len(beat) > 180:
+                beat = beat[:177].rstrip() + "..."
+            lines.append(f"{scene.order}. {scene.title}: {beat}")
 
-            lines.append(
-                f"{scene.order}. "
-                f"{scene.title} | "
-                f"summary={scene.summary or ''} | "
-                f"narration={scene.narration or ''} | "
-                f"dialogue={dialogue} | "
-                f"visual={scene.visual_description or ''}"
-            )
+        if story.scenes:
+            last = story.scenes[-1]
+            ending = (last.summary or last.narration or "").strip()[:200]
+            lines.append(f"ENDING: {last.title} - {ending}")
 
         return "\n".join(lines)
 
@@ -279,23 +308,22 @@ Return ONLY structured JSON matching StoryFidelityResult.
 
         lines = [
             f"TITLE: {production.title}",
-            "",
-            "SCREENPLAY SCENES:",
+            "SCENES:",
         ]
 
         for scene in production.scenes:
-            dialogue = " | ".join(scene.dialogue)
-
+            narration_snip = (scene.narration or "").strip()
+            if len(narration_snip) > 140:
+                narration_snip = narration_snip[:137].rstrip() + "..."
             lines.append(
-                f"{scene.order}. "
-                f"{scene.title} | "
-                f"purpose={scene.purpose} | "
-                f"narration={scene.narration} | "
-                f"dialogue={dialogue} | "
-                f"characters={scene.characters} | "
-                f"location={scene.location} | "
-                f"actions={'; '.join(scene.character_actions)} | "
-                f"visual={scene.visual_description}"
+                f"{scene.order}. [{scene.scene_id}] {scene.title} | "
+                f"chars={','.join(scene.characters)} | loc={scene.location} | "
+                f"purpose={scene.purpose} | {narration_snip}"
             )
+
+        if production.scenes:
+            last = production.scenes[-1]
+            ending = (last.narration or last.purpose or "").strip()[:200]
+            lines.append(f"ENDING: {last.title} - {ending}")
 
         return "\n".join(lines)

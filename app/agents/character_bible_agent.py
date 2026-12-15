@@ -21,14 +21,35 @@ class CharacterBibleAgent:
     image/video generation without changing story identity.
     """
 
-    def build(self, story: CanonicalStory) -> CharacterBible:
+    def build(
+        self,
+        story: CanonicalStory,
+        pinned_vault_identities: list[CharacterVisualIdentity] | None = None,
+    ) -> CharacterBible:
         if story is None:
             raise ValueError("CanonicalStory is required.")
 
-        characters = [
-            self._build_visual_identity(character)
-            for character in story.characters
-        ]
+        pinned_by_name: dict[str, CharacterVisualIdentity] = {}
+        for pinned in pinned_vault_identities or []:
+            if pinned.canonical_name and pinned.canonical_name.strip():
+                pinned_by_name[pinned.canonical_name.strip().lower()] = pinned
+            if pinned.tamil_name and pinned.tamil_name.strip():
+                pinned_by_name[pinned.tamil_name.strip().lower()] = pinned
+
+        characters: list[CharacterVisualIdentity] = []
+        for character in story.characters:
+            matched: CharacterVisualIdentity | None = None
+            for candidate_name in (character.name, character.tamil_name):
+                if candidate_name and candidate_name.strip():
+                    matched = pinned_by_name.get(candidate_name.strip().lower())
+                    if matched is not None:
+                        break
+            if matched is not None:
+                characters.append(
+                    matched.model_copy(update={"character_id": character.character_id})
+                )
+            else:
+                characters.append(self._build_visual_identity(character))
 
         return CharacterBible(
             story_id=story.metadata.story_id,

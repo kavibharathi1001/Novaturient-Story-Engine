@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from app.schemas.media_asset import SceneAssetSpec
 from app.schemas.quality_report import ProductionQualityReport
 from app.schemas.story import CanonicalStory
 from app.services.production_repository import ProductionRecord
+from app.services.visual_critic_service import VisualCriticService
 from app.settings import get_story_format_profile
 
 
@@ -138,6 +141,40 @@ class ProductionQAService:
             ]
             # Check scene prompt/spec coverage (AssetManifestEntry stores prompt).
             non_empty_prompts = sum(1 for a in img_manifest.assets if (a.prompt or "").strip())
+            critic = VisualCriticService()
+            critic_scores: list[int] = []
+            for a in completed_imgs:
+                if a.file_path and Path(a.file_path).is_file():
+                    spec = SceneAssetSpec(
+                        asset_id=a.asset_id,
+                        scene_id=a.scene_id,
+                        asset_type="image",
+                        prompt=a.prompt or "scene",
+                        character_ids=list(a.character_ids or []),
+                        width=a.width,
+                        height=a.height,
+                        aspect_ratio=a.aspect_ratio,
+                        visual_style=production.global_visual_style,
+                    )
+                    critique = critic.evaluate_scene_image(
+                        Path(a.file_path),
+                        spec,
+                        bible.characters if bible else None,
+                    )
+                    critic_scores.append(critique.continuity_score)
+                    if not critique.passed:
+                        issues.extend(
+                            f"VISUAL_CRITIC ({a.scene_id}): {msg}"
+                            for msg in critique.issues
+                        )
+                        repairs.append(
+                            f"Re-render {a.scene_id} to resolve visual critic issue."
+                        )
+            visual_continuity_score = (
+                round(sum(critic_scores) / len(critic_scores))
+                if critic_scores
+                else (100 if completed_imgs and not failed_imgs else None)
+            )
             prompt_coverage = (
                 round(non_empty_prompts / len(img_manifest.assets), 3)
                 if img_manifest.assets
@@ -156,6 +193,7 @@ class ProductionQAService:
             completed_imgs = []
             failed_imgs = []
             prompt_coverage = 0.0
+            visual_continuity_score = None
             score -= 10
             issues.append("IMAGE_MANIFEST_MISSING: Scene images have not been rendered yet.")
             repairs.append("Run media render to generate scene illustrations.")
@@ -171,6 +209,7 @@ class ProductionQAService:
             "completed_image_count": len(completed_imgs),
             "failed_image_scene_ids": failed_imgs,
             "prompt_coverage_ratio": prompt_coverage,
+            "visual_continuity_score": visual_continuity_score,
         }
 
         # --------------------------------------------------

@@ -129,6 +129,81 @@ def test_jobs_endpoints_and_sse_streaming(tmp_path, monkeypatch):
         job_data = client.get(f"/api/v1/jobs/{job_id}").json()
 
     assert job_data["status"] == "completed"
+
+
+def test_jobs_pdf_upload_streams_sse_and_rejects_invalid_files(tmp_path, monkeypatch):
+    from app.agents.pdf_agent import ExtractedPDF
+    from app.agents.screenplay_agent import ScreenplayAgent
+    from tests.test_short_story_preset import ShortPresetMockLLM
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "api_pdf_jobs.db")
+
+    # 1. Reject non-PDF file with 422.
+    bad_ext = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.txt", b"hello", "text/plain")},
+    )
+    assert bad_ext.status_code == 422
+
+    # 2. Reject empty PDF with 422.
+    empty_pdf = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("empty.pdf", b"", "application/pdf")},
+    )
+    assert empty_pdf.status_code == 422
+
+    # 3. Valid PDF extraction -> 202 + SSE completion.
+    story = build_sample_canonical_story()
+
+    class FakeSourcePipeline:
+        def process(self, request):
+            assert "PDF extracted Tamil story" in (request.text or "")
+            return SimpleNamespace(success=True, story=story, stage="completed", errors=[])
+
+    class FakeFidelityAgent:
+        def validate(self, story, production):
+            return SimpleNamespace(valid=True, errors=[], issues=[])
+
+    manager = StoryJobManager(
+        job_repository=JobRepository(),
+        production_repository=ProductionRepository(),
+        source_pipeline_factory=FakeSourcePipeline,
+        production_pipeline_factory=lambda story_format="short": ProductionPipeline(
+            screenplay_agent=ScreenplayAgent(
+                llm_provider=ShortPresetMockLLM(),
+                story_format=story_format,
+            ),
+            fidelity_agent=FakeFidelityAgent(),
+            story_format=story_format,
+        ),
+    )
+    monkeypatch.setattr("app.api.jobs.get_job_manager", lambda: manager)
+    monkeypatch.setattr(
+        "app.api.jobs.PDFAgent.extract",
+        lambda self, path: ExtractedPDF(
+            text="PDF extracted Tamil story text.",
+            page_count=2,
+            title="PDF Story",
+            author="Author",
+        ),
+    )
+
+    ok_resp = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.pdf", b"%PDF-1.4\n%fake\n", "application/pdf")},
+        data={"target_stage": "screenplay", "story_format": "short"},
+    )
+    assert ok_resp.status_code == 202
+    payload = ok_resp.json()
+    assert payload["extracted_title"] == "PDF Story"
+    assert payload["page_count"] == 2
+    job_id = payload["job_id"]
+
+    with client.stream("GET", f"/api/v1/jobs/{job_id}/stream") as stream_resp:
+        assert stream_resp.status_code == 200
+        sse_body = "".join(stream_resp.iter_text())
+
+    assert "event: job_completed" in sse_body
     assert job_data["production_id"] == production.production_id
 
     missing_resp = client.get("/api/v1/jobs/job_missing")
@@ -405,6 +480,12 @@ def test_productions_list_selective_rerender_and_safe_assets(tmp_path, monkeypat
 
 
 def test_studio_ui_html_and_static_assets_served():
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    health_data = health_resp.json()
+    assert "image_provider" in health_data
+    assert "animation_provider" in health_data
+
     root_resp = client.get("/", follow_redirects=False)
     assert root_resp.status_code in (302, 307)
     assert root_resp.headers["location"] == "/studio"
@@ -521,6 +602,81 @@ def test_jobs_short_story_preset_end_to_end(tmp_path, monkeypatch):
 
     job_data = client.get(f"/api/v1/jobs/{job_id}").json()
     assert job_data["status"] == "completed"
+
+
+def test_jobs_pdf_upload_streams_sse_and_rejects_invalid_files(tmp_path, monkeypatch):
+    from app.agents.pdf_agent import ExtractedPDF
+    from app.agents.screenplay_agent import ScreenplayAgent
+    from tests.test_short_story_preset import ShortPresetMockLLM
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "api_pdf_jobs.db")
+
+    # 1. Reject non-PDF file with 422.
+    bad_ext = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.txt", b"hello", "text/plain")},
+    )
+    assert bad_ext.status_code == 422
+
+    # 2. Reject empty PDF with 422.
+    empty_pdf = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("empty.pdf", b"", "application/pdf")},
+    )
+    assert empty_pdf.status_code == 422
+
+    # 3. Valid PDF extraction -> 202 + SSE completion.
+    story = build_sample_canonical_story()
+
+    class FakeSourcePipeline:
+        def process(self, request):
+            assert "PDF extracted Tamil story" in (request.text or "")
+            return SimpleNamespace(success=True, story=story, stage="completed", errors=[])
+
+    class FakeFidelityAgent:
+        def validate(self, story, production):
+            return SimpleNamespace(valid=True, errors=[], issues=[])
+
+    manager = StoryJobManager(
+        job_repository=JobRepository(),
+        production_repository=ProductionRepository(),
+        source_pipeline_factory=FakeSourcePipeline,
+        production_pipeline_factory=lambda story_format="short": ProductionPipeline(
+            screenplay_agent=ScreenplayAgent(
+                llm_provider=ShortPresetMockLLM(),
+                story_format=story_format,
+            ),
+            fidelity_agent=FakeFidelityAgent(),
+            story_format=story_format,
+        ),
+    )
+    monkeypatch.setattr("app.api.jobs.get_job_manager", lambda: manager)
+    monkeypatch.setattr(
+        "app.api.jobs.PDFAgent.extract",
+        lambda self, path: ExtractedPDF(
+            text="PDF extracted Tamil story text.",
+            page_count=2,
+            title="PDF Story",
+            author="Author",
+        ),
+    )
+
+    ok_resp = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.pdf", b"%PDF-1.4\n%fake\n", "application/pdf")},
+        data={"target_stage": "screenplay", "story_format": "short"},
+    )
+    assert ok_resp.status_code == 202
+    payload = ok_resp.json()
+    assert payload["extracted_title"] == "PDF Story"
+    assert payload["page_count"] == 2
+    job_id = payload["job_id"]
+
+    with client.stream("GET", f"/api/v1/jobs/{job_id}/stream") as stream_resp:
+        assert stream_resp.status_code == 200
+        sse_body = "".join(stream_resp.iter_text())
+
+    assert "event: job_completed" in sse_body
     production_id = job_data["production_id"]
 
     prod_resp = client.get(f"/api/v1/productions/{production_id}").json()
@@ -533,6 +689,220 @@ def test_jobs_short_story_preset_end_to_end(tmp_path, monkeypatch):
     assert qa_data["screenplay_metrics"]["scene_count"] == 6
     assert qa_data["screenplay_metrics"]["scene_count_valid"] is True
     assert qa_data["screenplay_metrics"]["duration_valid"] is True
+
+
+def test_character_vault_endpoints_and_pinned_job_submission(tmp_path, monkeypatch):
+    from app.schemas.character_bible import CharacterVisualIdentity
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "api_vault.db")
+
+    identity = CharacterVisualIdentity(
+        character_id="paati",
+        canonical_name="Grandmother",
+        tamil_name="பாட்டி",
+        species="human",
+        age_description="elderly",
+        body_description="slender elderly build",
+        face_description="warm expressive face",
+        skin_or_body_color="warm brown",
+        eye_description="kind eyes",
+        hair_description="silver hair",
+        clothing_description="green saree",
+        primary_colors=["green"],
+        accessories=[],
+        personality_visual_cues=["warm smile"],
+        expression_range=["happy"],
+        distinctive_features=["jasmine flowers"],
+        visual_prompt_anchor="VAULT_PINNED_PAATI_GREEN_SAREE",
+    )
+
+    save_resp = client.post(
+        "/api/v1/characters/vault",
+        json={"identity": identity.model_dump(mode="json"), "voice_id": "ta-IN-PallaviNeural"},
+    )
+    assert save_resp.status_code == 201
+    saved = save_resp.json()
+    vault_id = saved["vault_id"]
+    assert saved["canonical_name"] == "Grandmother"
+
+    list_resp = client.get("/api/v1/characters/vault")
+    assert list_resp.status_code == 200
+    assert len(list_resp.json()["characters"]) == 1
+
+    story = build_sample_canonical_story()
+
+    class FakeSourcePipeline:
+        def process(self, request):
+            return SimpleNamespace(success=True, story=story, stage="completed", errors=[])
+
+    manager = StoryJobManager(
+        job_repository=JobRepository(),
+        production_repository=ProductionRepository(),
+        source_pipeline_factory=FakeSourcePipeline,
+    )
+    monkeypatch.setattr("app.api.jobs.get_job_manager", lambda: manager)
+
+    job_resp = client.post(
+        "/api/v1/jobs",
+        json={
+            "source_type": "original",
+            "text": "பாட்டி கதை.",
+            "rights_confirmed": True,
+            "target_stage": "screenplay",
+            "story_format": "short",
+            "pinned_character_ids": [vault_id],
+        },
+    )
+    assert job_resp.status_code == 202
+
+    del_resp = client.delete(f"/api/v1/characters/vault/{vault_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+
+    missing_del = client.delete(f"/api/v1/characters/vault/{vault_id}")
+    assert missing_del.status_code == 404
+
+
+def test_jobs_director_beat_approval_gate_end_to_end(tmp_path, monkeypatch):
+    from app.agents.screenplay_agent import ScreenplayAgent
+    from tests.test_short_story_preset import ShortPresetMockLLM
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "api_director.db")
+    story = build_sample_canonical_story()
+
+    class FakeSourcePipeline:
+        def process(self, request):
+            return SimpleNamespace(success=True, story=story, stage="completed", errors=[])
+
+    class FakeFidelityAgent:
+        def validate(self, story, production):
+            return SimpleNamespace(valid=True, errors=[], issues=[])
+
+    manager = StoryJobManager(
+        job_repository=JobRepository(),
+        production_repository=ProductionRepository(),
+        source_pipeline_factory=FakeSourcePipeline,
+        production_pipeline_factory=lambda story_format="short": ProductionPipeline(
+            screenplay_agent=ScreenplayAgent(
+                llm_provider=ShortPresetMockLLM(),
+                story_format=story_format,
+            ),
+            fidelity_agent=FakeFidelityAgent(),
+            story_format=story_format,
+        ),
+    )
+    monkeypatch.setattr("app.api.jobs.get_job_manager", lambda: manager)
+
+    resp = client.post(
+        "/api/v1/jobs",
+        json={
+            "source_type": "original",
+            "text": "பாட்டி கதை.",
+            "rights_confirmed": True,
+            "target_stage": "screenplay",
+            "story_format": "short",
+            "pause_after_skeleton": True,
+        },
+    )
+    assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
+
+    deadline = time.time() + 5.0
+    job_data = client.get(f"/api/v1/jobs/{job_id}").json()
+    while job_data["status"] in {"queued", "running"} and time.time() < deadline:
+        time.sleep(0.05)
+        job_data = client.get(f"/api/v1/jobs/{job_id}").json()
+
+    assert job_data["status"] == "awaiting_approval"
+
+    approve_resp = client.post(
+        f"/api/v1/jobs/{job_id}/approve-beats",
+        json={"approved": True, "beats": [{"scene_id": "scene_001", "duration_seconds": 17}]},
+    )
+    assert approve_resp.status_code == 202
+
+    deadline = time.time() + 5.0
+    job_data = client.get(f"/api/v1/jobs/{job_id}").json()
+    while job_data["status"] in {"queued", "running"} and time.time() < deadline:
+        time.sleep(0.05)
+        job_data = client.get(f"/api/v1/jobs/{job_id}").json()
+
+    assert job_data["status"] == "completed"
+
+
+def test_jobs_pdf_upload_streams_sse_and_rejects_invalid_files(tmp_path, monkeypatch):
+    from app.agents.pdf_agent import ExtractedPDF
+    from app.agents.screenplay_agent import ScreenplayAgent
+    from tests.test_short_story_preset import ShortPresetMockLLM
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "api_pdf_jobs.db")
+
+    # 1. Reject non-PDF file with 422.
+    bad_ext = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.txt", b"hello", "text/plain")},
+    )
+    assert bad_ext.status_code == 422
+
+    # 2. Reject empty PDF with 422.
+    empty_pdf = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("empty.pdf", b"", "application/pdf")},
+    )
+    assert empty_pdf.status_code == 422
+
+    # 3. Valid PDF extraction -> 202 + SSE completion.
+    story = build_sample_canonical_story()
+
+    class FakeSourcePipeline:
+        def process(self, request):
+            assert "PDF extracted Tamil story" in (request.text or "")
+            return SimpleNamespace(success=True, story=story, stage="completed", errors=[])
+
+    class FakeFidelityAgent:
+        def validate(self, story, production):
+            return SimpleNamespace(valid=True, errors=[], issues=[])
+
+    manager = StoryJobManager(
+        job_repository=JobRepository(),
+        production_repository=ProductionRepository(),
+        source_pipeline_factory=FakeSourcePipeline,
+        production_pipeline_factory=lambda story_format="short": ProductionPipeline(
+            screenplay_agent=ScreenplayAgent(
+                llm_provider=ShortPresetMockLLM(),
+                story_format=story_format,
+            ),
+            fidelity_agent=FakeFidelityAgent(),
+            story_format=story_format,
+        ),
+    )
+    monkeypatch.setattr("app.api.jobs.get_job_manager", lambda: manager)
+    monkeypatch.setattr(
+        "app.api.jobs.PDFAgent.extract",
+        lambda self, path: ExtractedPDF(
+            text="PDF extracted Tamil story text.",
+            page_count=2,
+            title="PDF Story",
+            author="Author",
+        ),
+    )
+
+    ok_resp = client.post(
+        "/api/v1/jobs/pdf",
+        files={"file": ("story.pdf", b"%PDF-1.4\n%fake\n", "application/pdf")},
+        data={"target_stage": "screenplay", "story_format": "short"},
+    )
+    assert ok_resp.status_code == 202
+    payload = ok_resp.json()
+    assert payload["extracted_title"] == "PDF Story"
+    assert payload["page_count"] == 2
+    job_id = payload["job_id"]
+
+    with client.stream("GET", f"/api/v1/jobs/{job_id}/stream") as stream_resp:
+        assert stream_resp.status_code == 200
+        sse_body = "".join(stream_resp.iter_text())
+
+    assert "event: job_completed" in sse_body
 
 
 

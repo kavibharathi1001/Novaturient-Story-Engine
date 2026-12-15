@@ -103,7 +103,7 @@ def test_pollinations_generates_png_with_auth_seed_style_and_resize(tmp_path):
     assert captured["params"]["height"] == 1344
     assert isinstance(captured["params"]["seed"], int)
     assert captured["params"]["seed"] == provider._deterministic_seed(asset)
-    assert CARTOON_STYLE_PRESETS["ghibli_2d"][:25] in provider._styled_prompt(asset)
+    assert provider.SHORT_STYLE_TAGS["ghibli_2d"] in provider._styled_prompt(asset)
 
 
 def test_pollinations_missing_api_key_and_429_retry(tmp_path):
@@ -208,3 +208,129 @@ def test_factory_health_and_checkpoint_invalidation_when_switching_to_pollinatio
     assert pol_res.success is True
     assert mock_get.call_count == 1
     assert pol_res.assets[0].path != sb_res.assets[0].path
+
+
+def test_pollinations_generates_distinct_seeds_and_framings_across_scenes(tmp_path):
+    provider = PollinationsImageProvider(
+        api_key="test-key",
+        style="ghibli_2d",
+        output_dir=str(tmp_path),
+    )
+    s1 = _make_asset(asset_id="asset_scene_001", scene_id="scene_001")
+    s2 = _make_asset(asset_id="asset_scene_002", scene_id="scene_002")
+
+    assert provider._deterministic_seed(s1) != provider._deterministic_seed(s2)
+    for sid in ("scene_001", "scene_002", "scene_003", "scene_004", "scene_005", "scene_006"):
+        seed = provider._deterministic_seed(_make_asset(asset_id=f"asset_{sid}", scene_id=sid))
+        assert 0 <= seed <= 2_147_483_647
+    assert "wide establishing shot" in provider._styled_prompt(s1)
+    assert "medium action shot" in provider._styled_prompt(s2)
+
+
+def test_pollinations_sanitizes_long_prompt_and_includes_error_body(tmp_path):
+    provider = PollinationsImageProvider(
+        api_key=" 'test-key-quoted' ",
+        style="ghibli_2d",
+        output_dir=str(tmp_path),
+        max_retries=1,
+    )
+    assert provider.api_key == "test-key-quoted"
+
+    dirty_prompt = (
+        "1. NARRATIVE CONTEXT: Scene in village/forest? #bright %sun\n"
+        "2. CHARACTER IDENTITY LOCK: Grandmother in green/gold saree\n"
+        + ("Warm sunlit courtyard with flowers. " * 40)
+    )
+    asset = _make_asset(width=256, height=256, aspect_ratio="1:1").model_copy(
+        update={"prompt": dirty_prompt}
+    )
+
+    captured = {}
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        return SimpleNamespace(status_code=200, content=_tiny_png_bytes(256, 256))
+
+    with patch("app.services.pollinations_image_provider.httpx.get", side_effect=fake_get):
+        provider.generate(asset)
+
+    path_segment = captured["url"].split("/image/", 1)[1]
+    assert "/" not in path_segment
+    assert "?" not in path_segment
+    assert "#" not in path_segment
+    assert "\n" not in path_segment
+    assert len(provider._styled_prompt(asset)) <= 420
+    assert captured["headers"] == {"Authorization": "Bearer test-key-quoted"}
+
+    with patch(
+        "app.services.pollinations_image_provider.httpx.get",
+        return_value=SimpleNamespace(
+            status_code=400,
+            text="Bad prompt parameter",
+            content=b"Bad prompt parameter",
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="Bad prompt parameter"):
+            provider.generate(asset)
+
+
+def test_pollinations_scene_first_prompt_preserves_distinct_scene_actions(tmp_path):
+    provider = PollinationsImageProvider(
+        api_key="pk_test_secret",
+        style="ghibli_2d",
+        output_dir=tmp_path,
+    )
+    boilerplate = "2. CHARACTER IDENTITY LOCK: " + ("long character description " * 30)
+    asset_1 = SceneAssetSpec(
+        asset_id="asset_scene_001",
+        scene_id="scene_001",
+        asset_type="image",
+        character_ids=["C1"],
+        aspect_ratio="9:16",
+        visual_style="ghibli_2d",
+        prompt=(
+            f"1. NARRATIVE CONTEXT: Opening\n{boilerplate}\n"
+            "4. CINEMATIC VISUAL FRAMING:\n"
+            "Location: Sunlit village courtyard\n"
+            "Camera: Wide establishing shot\n"
+            "Visual Description: Boy feeds a dancing peacock near a banyan tree\n"
+            "Actions: Kneeling with grain bowl\n"
+            "Clothing: Sky-blue shirt and brown shorts"
+        ),
+        width=1080,
+        height=1920,
+    )
+    asset_4 = SceneAssetSpec(
+        asset_id="asset_scene_004",
+        scene_id="scene_004",
+        asset_type="image",
+        character_ids=["C1"],
+        aspect_ratio="9:16",
+        visual_style="ghibli_2d",
+        prompt=(
+            f"1. NARRATIVE CONTEXT: Climax\n{boilerplate}\n"
+            "4. CINEMATIC VISUAL FRAMING:\n"
+            "Location: Rainy forest riverbank\n"
+            "Camera: Low-angle dramatic close-up\n"
+            "Visual Description: Peacock spreads glowing feathers to shelter the boy\n"
+            "Actions: Shielding from heavy rain\n"
+            "Clothing: Sky-blue shirt and brown shorts"
+        ),
+        width=1080,
+        height=1920,
+    )
+
+    p1 = provider._styled_prompt(asset_1)
+    p4 = provider._styled_prompt(asset_4)
+
+    assert len(p1) <= 480
+    assert len(p4) <= 480
+    assert p1 != p4
+    assert "Sunlit village courtyard" in p1
+    assert "Wide establishing shot" in p1
+    assert "dancing peacock" in p1
+    assert "Rainy forest riverbank" in p4
+    assert "Low-angle dramatic close-up" in p4
+    assert "glowing feathers" in p4
+    assert "vertical 9:16 framing" in p1

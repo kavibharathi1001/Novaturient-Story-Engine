@@ -4,6 +4,10 @@
     selectedSceneId: null,
     eventSource: null,
     assetCacheBust: Date.now(),
+    pinnedVaultIds: new Set(),
+    prefetchedScenes: {},
+    activeJobId: null,
+    pendingBeats: [],
   };
 
   const els = {
@@ -18,7 +22,14 @@
     storyUrl: document.getElementById("story-url"),
     textRow: document.getElementById("text-row"),
     storyText: document.getElementById("story-text"),
+    storyPdf: document.getElementById("story-pdf"),
+    clearPdfBtn: document.getElementById("clear-pdf-btn"),
+    storyPdfName: document.getElementById("story-pdf-name"),
     rightsConfirmed: document.getElementById("rights-confirmed"),
+    pauseAfterSkeleton: document.getElementById("pause-after-skeleton"),
+    beatApprovalCard: document.getElementById("beat-approval-card"),
+    beatApprovalList: document.getElementById("beat-approval-list"),
+    approveBeatsBtn: document.getElementById("approve-beats-btn"),
     generateBtn: document.getElementById("generate-btn"),
     jobStageLabel: document.getElementById("job-stage-label"),
     jobProgressBar: document.getElementById("job-progress-bar"),
@@ -60,6 +71,7 @@
     finalVideoPlaceholder: document.getElementById("final-video-placeholder"),
     bibleCountLabel: document.getElementById("bible-count-label"),
     characterBibleList: document.getElementById("character-bible-list"),
+    vaultChips: document.getElementById("vault-chips"),
     qaScoreBadge: document.getElementById("qa-score-badge"),
     qaMetricsBody: document.getElementById("qa-metrics-body"),
   };
@@ -108,7 +120,10 @@
     try {
       const res = await fetch("/health");
       if (res.ok) {
-        els.healthPill.textContent = "API Online";
+        const data = await res.json();
+        const imgProv = data.image_provider || "mock";
+        const style = data.cartoon_style_preset ? ` (${data.cartoon_style_preset})` : "";
+        els.healthPill.textContent = `API Online · ${imgProv}${style}`;
         els.healthPill.className = "pill pill-ok";
       } else {
         els.healthPill.textContent = "API Error";
@@ -447,7 +462,67 @@
       card.appendChild(head);
       card.appendChild(sub);
       card.appendChild(anchor);
+
+      const saveVaultBtn = document.createElement("button");
+      saveVaultBtn.type = "button";
+      saveVaultBtn.className = "btn btn-ghost btn-xs";
+      saveVaultBtn.textContent = "Save to Vault";
+      saveVaultBtn.addEventListener("click", async () => {
+        saveVaultBtn.disabled = true;
+        try {
+          const res = await fetch("/api/v1/characters/vault", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ identity: ch }),
+          });
+          if (res.ok) {
+            saveVaultBtn.textContent = "Saved to Vault ✓";
+            await loadVaultCharacters();
+          }
+        } finally {
+          saveVaultBtn.disabled = false;
+        }
+      });
+      card.appendChild(saveVaultBtn);
       els.characterBibleList.appendChild(card);
+    }
+  }
+
+  async function loadVaultCharacters() {
+    if (!els.vaultChips) return;
+    try {
+      const res = await fetch("/api/v1/characters/vault");
+      if (!res.ok) return;
+      const data = await res.json();
+      const chars = data.characters || [];
+      els.vaultChips.innerHTML = "";
+      if (chars.length === 0) {
+        const span = document.createElement("span");
+        span.className = "empty-hint";
+        span.textContent = "No saved vault characters yet.";
+        els.vaultChips.appendChild(span);
+        return;
+      }
+      for (const item of chars) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className =
+          "vault-chip" + (state.pinnedVaultIds.has(item.vault_id) ? " selected" : "");
+        chip.textContent = item.tamil_name
+          ? `${item.canonical_name} (${item.tamil_name})`
+          : item.canonical_name;
+        chip.addEventListener("click", () => {
+          if (state.pinnedVaultIds.has(item.vault_id)) {
+            state.pinnedVaultIds.delete(item.vault_id);
+          } else {
+            state.pinnedVaultIds.add(item.vault_id);
+          }
+          chip.classList.toggle("selected");
+        });
+        els.vaultChips.appendChild(chip);
+      }
+    } catch {
+      // Ignore vault load error when offline.
     }
   }
 
@@ -487,6 +562,10 @@
       "validation_completed",
       "fidelity_completed",
       "character_bible_built",
+      "awaiting_beat_approval",
+      "visual_critic_flagged",
+      "visual_critic_completed",
+      "scene_asset_ready",
       "images_completed",
       "audio_completed",
       "video_completed",
@@ -525,6 +604,37 @@
           setProgress(38 + Math.round((idx / total) * 18), `chunk ${idx}/${total}`);
         } else if (evtName === "character_bible_built") {
           setProgress(72, "character bible");
+        } else if (evtName === "awaiting_beat_approval") {
+          setProgress(38, "awaiting beat approval", "pill-accent");
+          state.activeJobId = payload.job_id || jobId;
+          const beats = (payload.skeleton && payload.skeleton.scenes) || [];
+          state.pendingBeats = beats;
+          if (els.beatApprovalList && els.beatApprovalCard) {
+            els.beatApprovalList.innerHTML = "";
+            for (const b of beats) {
+              const row = document.createElement("div");
+              row.className = "bible-item";
+              row.dataset.sceneId = b.scene_id;
+              row.innerHTML = `
+                <div class="two-col">
+                  <input class="beat-title" type="text" value="${(b.title || "").replace(/"/g, "&quot;")}" />
+                  <input class="beat-dur" type="number" min="5" max="120" value="${Number(b.duration_seconds) || 15}" />
+                </div>
+                <div class="two-col" style="margin-top:6px;">
+                  <input class="beat-tone" type="text" value="${(b.emotional_tone || "warm").replace(/"/g, "&quot;")}" />
+                  <input class="beat-summary" type="text" value="${(b.beat_summary || "").replace(/"/g, "&quot;")}" />
+                </div>
+              `;
+              els.beatApprovalList.appendChild(row);
+            }
+            els.beatApprovalCard.hidden = false;
+          }
+        } else if (evtName === "visual_critic_completed") {
+          setProgress(88, `critic score ${payload.average_continuity_score ?? "--"}`);
+        } else if (evtName === "scene_asset_ready") {
+          if (payload.scene_id) {
+            state.prefetchedScenes[payload.scene_id] = payload;
+          }
         } else if (evtName === "images_completed") {
           setProgress(90, "images ready");
         } else if (evtName === "audio_completed") {
@@ -560,26 +670,73 @@
     els.textRow.hidden = isUrl;
   });
 
+  if (els.storyPdf) {
+    els.storyPdf.addEventListener("change", () => {
+      const file = els.storyPdf.files && els.storyPdf.files[0];
+      if (file) {
+        if (els.storyPdfName) els.storyPdfName.textContent = `Selected: ${file.name}`;
+        if (els.clearPdfBtn) els.clearPdfBtn.hidden = false;
+      } else {
+        if (els.storyPdfName) els.storyPdfName.textContent = "";
+        if (els.clearPdfBtn) els.clearPdfBtn.hidden = true;
+      }
+    });
+  }
+
+  if (els.clearPdfBtn && els.storyPdf) {
+    els.clearPdfBtn.addEventListener("click", () => {
+      els.storyPdf.value = "";
+      if (els.storyPdfName) els.storyPdfName.textContent = "";
+      els.clearPdfBtn.hidden = true;
+    });
+  }
+
   els.createForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const isUrl = els.sourceType.value === "url";
-    const body = {
-      source_type: els.sourceType.value,
-      title: els.storyTitle.value.trim() || null,
-      url: isUrl ? els.storyUrl.value.trim() || null : null,
-      text: isUrl ? null : els.storyText.value.trim() || null,
-      rights_confirmed: els.rightsConfirmed.checked,
-      target_stage: els.targetStage.value,
-      story_format: els.storyFormat ? els.storyFormat.value : "short",
-    };
-
+    const pdfFile = els.storyPdf && els.storyPdf.files ? els.storyPdf.files[0] : null;
     els.generateBtn.disabled = true;
     try {
-      const res = await fetch("/api/v1/jobs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let res;
+      if (pdfFile) {
+        const formData = new FormData();
+        formData.append("file", pdfFile);
+        if (els.storyTitle.value.trim()) {
+          formData.append("title", els.storyTitle.value.trim());
+        }
+        formData.append("target_stage", els.targetStage.value);
+        formData.append("story_format", els.storyFormat ? els.storyFormat.value : "short");
+        formData.append("rights_confirmed", String(els.rightsConfirmed.checked));
+        formData.append(
+          "pause_after_skeleton",
+          String(els.pauseAfterSkeleton ? els.pauseAfterSkeleton.checked : false)
+        );
+        formData.append(
+          "pinned_character_ids",
+          JSON.stringify(Array.from(state.pinnedVaultIds))
+        );
+        res = await fetch("/api/v1/jobs/pdf", {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        const isUrl = els.sourceType.value === "url";
+        const body = {
+          source_type: els.sourceType.value,
+          title: els.storyTitle.value.trim() || null,
+          url: isUrl ? els.storyUrl.value.trim() || null : null,
+          text: isUrl ? null : els.storyText.value.trim() || null,
+          rights_confirmed: els.rightsConfirmed.checked,
+          target_stage: els.targetStage.value,
+          story_format: els.storyFormat ? els.storyFormat.value : "short",
+          pinned_character_ids: Array.from(state.pinnedVaultIds),
+          pause_after_skeleton: els.pauseAfterSkeleton ? els.pauseAfterSkeleton.checked : false,
+        };
+        res = await fetch("/api/v1/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
       const data = await res.json();
       if (!res.ok) {
         appendLog("submit_error", data);
@@ -676,26 +833,68 @@
   async function triggerRender(targetStage) {
     const rec = state.productionRecord;
     if (!rec) return;
-    const res = await fetch(
-      `/api/v1/productions/${encodeURIComponent(rec.production_id)}/render`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_stage: targetStage }),
+    if (els.rerenderImagesBtn.disabled && els.assembleVideoBtn.disabled) return;
+    els.rerenderImagesBtn.disabled = true;
+    els.assembleVideoBtn.disabled = true;
+    try {
+      const res = await fetch(
+        `/api/v1/productions/${encodeURIComponent(rec.production_id)}/render`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target_stage: targetStage }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        appendLog("render_error", data);
+        els.rerenderImagesBtn.disabled = false;
+        els.assembleVideoBtn.disabled = false;
+        return;
       }
-    );
-    const data = await res.json();
-    if (!res.ok) {
-      appendLog("render_error", data);
-      return;
+      subscribeToJob(data.job_id);
+    } catch (err) {
+      appendLog("render_error", { error: String(err) });
+      els.rerenderImagesBtn.disabled = false;
+      els.assembleVideoBtn.disabled = false;
     }
-    subscribeToJob(data.job_id);
   }
 
   els.rerenderImagesBtn.addEventListener("click", () => triggerRender("media"));
   els.assembleVideoBtn.addEventListener("click", () => triggerRender("video"));
   els.refreshProductionsBtn.addEventListener("click", loadProductionsList);
 
+  if (els.approveBeatsBtn) {
+    els.approveBeatsBtn.addEventListener("click", async () => {
+      if (!state.activeJobId || !els.beatApprovalList) return;
+      const rows = Array.from(els.beatApprovalList.querySelectorAll(".bible-item"));
+      const beats = rows.map((row) => ({
+        scene_id: row.dataset.sceneId,
+        title: row.querySelector(".beat-title").value.trim(),
+        duration_seconds: Number(row.querySelector(".beat-dur").value),
+        emotional_tone: row.querySelector(".beat-tone").value.trim(),
+        beat_summary: row.querySelector(".beat-summary").value.trim(),
+      }));
+      els.approveBeatsBtn.disabled = true;
+      try {
+        const res = await fetch(
+          `/api/v1/jobs/${encodeURIComponent(state.activeJobId)}/approve-beats`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ approved: true, beats }),
+          }
+        );
+        if (res.ok && els.beatApprovalCard) {
+          els.beatApprovalCard.hidden = true;
+        }
+      } finally {
+        els.approveBeatsBtn.disabled = false;
+      }
+    });
+  }
+
   refreshHealth();
   loadProductionsList();
+  loadVaultCharacters();
 })();

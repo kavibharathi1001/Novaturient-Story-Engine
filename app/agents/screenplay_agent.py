@@ -77,22 +77,29 @@ class ScreenplayAgent:
     # INITIAL GENERATION
     # =========================================================
 
-    def generate(
+    def plan_skeleton(
         self,
         story: CanonicalStory,
-        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
-        chunked: bool | None = None,
         story_format: str | None = None,
-    ) -> ProductionStory:
+    ) -> SceneSkeleton:
+        """Stage A: Plan and deterministically normalize a SceneSkeleton."""
         if not story:
             raise ValueError("CanonicalStory is required.")
-
         profile = self._get_profile(story_format)
-        use_chunked = self.chunked if chunked is None else chunked
-        if not use_chunked:
-            return self._generate_single_shot(story, profile=profile)
-
         skeleton = self._plan_scene_skeleton(story, profile=profile)
+        return self._normalize_skeleton(skeleton, story, profile=profile)
+
+    def expand_from_skeleton(
+        self,
+        story: CanonicalStory,
+        skeleton: SceneSkeleton,
+        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
+        story_format: str | None = None,
+    ) -> ProductionStory:
+        """Stage B: Expand an approved SceneSkeleton into a ProductionStory."""
+        if not story:
+            raise ValueError("CanonicalStory is required.")
+        profile = self._get_profile(story_format)
         skeleton = self._normalize_skeleton(skeleton, story, profile=profile)
 
         total_duration = sum(
@@ -147,6 +154,11 @@ class ScreenplayAgent:
                     "scene_ids": [
                         scene.scene_id for scene in normalized_chunk
                     ],
+                    "scenes": [
+                        scene.model_dump(mode="json")
+                        for scene in normalized_chunk
+                    ],
+                    "global_visual_style": skeleton.global_visual_style,
                 },
             )
 
@@ -164,6 +176,29 @@ class ScreenplayAgent:
             global_visual_style=skeleton.global_visual_style,
             narration_style=skeleton.narration_style,
             music_style=skeleton.music_style,
+        )
+
+    def generate(
+        self,
+        story: CanonicalStory,
+        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
+        chunked: bool | None = None,
+        story_format: str | None = None,
+    ) -> ProductionStory:
+        if not story:
+            raise ValueError("CanonicalStory is required.")
+
+        profile = self._get_profile(story_format)
+        use_chunked = self.chunked if chunked is None else chunked
+        if not use_chunked:
+            return self._generate_single_shot(story, profile=profile)
+
+        skeleton = self.plan_skeleton(story, story_format=profile.name)
+        return self.expand_from_skeleton(
+            story,
+            skeleton,
+            on_progress=on_progress,
+            story_format=profile.name,
         )
 
     @staticmethod
@@ -292,6 +327,7 @@ NON-NEGOTIABLE PRODUCTION TARGET
   (target approximately {profile.target_duration} seconds; {profile.scene_duration_guidance}).
 - Use continuous order 1..N and unique scene_id values (e.g., "scene_001", "scene_002", ...).
 - Preserve all canonical characters, locations, objects, chronological events, and the exact ending.
+- Assign EVERY major canonical event—especially any obstacle/rescue and the ending resolution—to a specific scene so no canonical beat is omitted.
 - Do NOT invent characters, subplots, quizzes, choices, or branching paths.
 - Every scene—including the final scene—must include emotional_tone and transition_hint (use "fade_out" for the last scene).
 - language MUST be "ta".
@@ -550,7 +586,8 @@ STRICT RULES FOR THIS CHUNK
    - Expand only canonical actions, sensory atmosphere, and character emotions
      supported by the story. Do NOT invent new plot events or characters.
 4. Keep story linear: no quizzes, choices, or branching.
-5. dialogue must be [] when unused; sound_effects must be [] when unused; music_mood may be null.
+5. LANGUAGE SEPARATION: Write title, narration, and dialogue in natural Tamil; write visual_description, location, camera_direction, character_actions, and character_expressions in concise, vivid English for accurate AI image generation.
+6. dialogue must be [] when unused; sound_effects must be [] when unused; music_mood may be null.
 
 ==================================================
 CANONICAL STORY REFERENCE
@@ -1432,7 +1469,9 @@ Rules:
 - positive durations
 - narration must not be empty
 - characters must always be an array
-- characters must contain canonical IDs only
+- characters must contain canonical character_id values ONLY (e.g., C1, C2; NEVER Tamil or English display names)
+- assign every major canonical event (especially obstacle/rescue and ending) to a scene
+- narration must meet or exceed (duration_seconds * 3 + 1) // 2 words per scene
 - dialogue may be []
 - sound_effects may be []
 - music_mood may be null
@@ -1451,7 +1490,7 @@ No alternative endings.
 
 Preserve the canonical story and original ending.
 
-Use natural child-friendly Tamil.
+Use natural child-friendly Tamil for title, narration, and dialogue; write visual_description, location, camera_direction, character_actions, and character_expressions in concise, vivid English for AI image generation.
 
 ==================================================
 FINAL SELF-CHECK

@@ -4,6 +4,7 @@ from collections.abc import Callable
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import re
 import time
 import urllib.parse
 
@@ -74,7 +75,7 @@ class PollinationsImageProvider(ImageGenerationProvider):
                 f"Supported: {sorted(CARTOON_STYLE_PRESETS)}."
             )
 
-        self.api_key = api_key.strip()
+        self.api_key = api_key.strip().strip('"').strip("'")
         self.base_url = base_url.strip().rstrip("/")
         self.model = model.strip()
         self.style = normalized_style
@@ -102,20 +103,98 @@ class PollinationsImageProvider(ImageGenerationProvider):
 
     @staticmethod
     def _deterministic_seed(asset: SceneAssetSpec) -> int:
-        """Compute a cohesive positive seed shared across scenes in a production."""
-        seed_source = (
+        """Compute a deterministic per-scene seed so poses and framing vary across scenes."""
+        prod_or_story = (
             getattr(asset, "production_id", None)
             or getattr(asset, "story_id", None)
             or asset.visual_style
-            or asset.asset_id
+            or "story"
         )
-        digest = hashlib.sha256(str(seed_source).encode("utf-8")).hexdigest()
-        return int(digest[:8], 16)
+        seed_source = f"{prod_or_story}:{asset.scene_id}"
+        digest = hashlib.sha256(seed_source.encode("utf-8")).hexdigest()
+        return int(digest[:8], 16) % 2_147_483_647
+
+    @staticmethod
+    def _shot_framing_hint(scene_id: str) -> str:
+        framings = (
+            "wide establishing shot",
+            "medium action shot",
+            "close-up emotional shot",
+        )
+        digits = "".join(ch for ch in (scene_id or "") if ch.isdigit())
+        idx = (int(digits) - 1) % len(framings) if digits else 0
+        return framings[idx]
+
+    MAX_PROMPT_CHARS = 480
+    SHORT_STYLE_TAGS = {
+        "ghibli_2d": "Ghibli 2D anime cartoon still, vibrant warm lighting",
+        "pixar_3d": "Pixar 3D animated family film frame, warm soft lighting",
+        "indian_storybook": "Vibrant Tamil children's storybook illustration, warm palette",
+    }
+
+    @staticmethod
+    def _clean_segment(text: str) -> str:
+        cleaned = re.sub(r"\b\d+\.\s*[A-Z][A-Z &_-]+:\s*", "", text)
+        cleaned = re.sub(r"[/?#%]+", " ", cleaned)
+        return re.sub(r"\s+", " ", cleaned).strip(" ,;:")
+
+    @staticmethod
+    def _fit_words(text: str, budget: int) -> str:
+        if len(text) <= budget:
+            return text
+        truncated = text[:budget]
+        if " " in truncated:
+            truncated = truncated.rsplit(" ", 1)[0]
+        return truncated.rstrip(" ,;:")
+
+    @staticmethod
+    def _extract_field(prompt: str, labels: tuple[str, ...]) -> str:
+        for label in labels:
+            pattern = rf"(?im){re.escape(label)}\s*:\s*([^\n.;]+)"
+            match = re.search(pattern, prompt)
+            if match:
+                return match.group(1).strip()
+        return ""
 
     def _styled_prompt(self, asset: SceneAssetSpec) -> str:
-        directive = CARTOON_STYLE_PRESETS[self.style]
-        base = asset.prompt.strip()
-        return f"{base}, {directive}"
+        style_tag = self.SHORT_STYLE_TAGS.get(self.style, self.SHORT_STYLE_TAGS["ghibli_2d"])
+        framing = self._shot_framing_hint(asset.scene_id)
+
+        camera = self._clean_segment(self._extract_field(asset.prompt, ("Camera", "Camera Direction")))
+        location = self._clean_segment(self._extract_field(asset.prompt, ("Location", "Setting")))
+        visual_desc = self._clean_segment(
+            self._extract_field(asset.prompt, ("Visual Description", "Scene", "Visual"))
+        )
+        actions = self._clean_segment(
+            self._extract_field(asset.prompt, ("Actions", "Character Actions"))
+        )
+
+        scene_parts = [p for p in (camera or framing, location, visual_desc, actions) if p]
+        if not any((location, visual_desc, actions)):
+            scene_parts.append(self._clean_segment(asset.prompt))
+        scene_block = self._fit_words(", ".join(scene_parts), 220)
+
+        char_cues = self._clean_segment(
+            ", ".join(
+                p
+                for p in (
+                    self._extract_field(asset.prompt, ("Clothing", "Appearance", "Character Identity")),
+                    self._extract_field(asset.prompt, ("Primary Colors", "Colors")),
+                )
+                if p
+            )
+        )
+        char_block = self._fit_words(char_cues, 160) if char_cues else ""
+
+        ending = "no text, vertical 9:16 framing" if asset.height > asset.width else "no text"
+        parts = [style_tag, scene_block]
+        if char_block:
+            parts.append(char_block)
+        parts.append(ending)
+
+        combined = re.sub(r"[/?#%]+", " ", ", ".join(parts))
+        combined = re.sub(r"\s+", " ", combined).strip()
+        return self._fit_words(combined, self.MAX_PROMPT_CHARS)
 
     def generate(self, asset: SceneAssetSpec) -> str:
         if asset is None:
@@ -174,15 +253,17 @@ class PollinationsImageProvider(ImageGenerationProvider):
                 if attempt < self.max_retries:
                     self._sleep(self.retry_wait * attempt)
                     continue
+                body_snip = (getattr(response, "text", "") or "")[:300]
                 raise RuntimeError(
                     f"Pollinations image request failed after {self.max_retries} attempts "
-                    f"with HTTP {response.status_code} for asset '{asset.asset_id}'."
+                    f"with HTTP {response.status_code} for asset '{asset.asset_id}': {body_snip}"
                 )
 
             if response.status_code >= 400:
+                body_snip = (getattr(response, "text", "") or "")[:300]
                 raise RuntimeError(
                     f"Pollinations image request rejected with HTTP {response.status_code} "
-                    f"for asset '{asset.asset_id}'."
+                    f"for asset '{asset.asset_id}': {body_snip}"
                 )
 
             image_bytes = response.content

@@ -1,5 +1,12 @@
 from pathlib import Path
 import sqlite3
+import threading
+import time
+from typing import Callable, TypeVar
+
+T = TypeVar("T")
+
+DB_LOCK = threading.RLock()
 
 
 DATABASE_PATH = (
@@ -15,10 +22,32 @@ def get_connection() -> sqlite3.Connection:
     connection = sqlite3.connect(
         DATABASE_PATH,
         timeout=30.0,
+        check_same_thread=False,
     )
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 30000;")
+    connection.execute("PRAGMA synchronous = NORMAL;")
 
     return connection
+
+
+def run_with_db_retry(
+    operation: Callable[[], T],
+    *,
+    retries: int = 3,
+    delay_seconds: float = 0.05,
+) -> T:
+    last_exc: sqlite3.OperationalError | None = None
+    for attempt in range(retries):
+        try:
+            with DB_LOCK:
+                return operation()
+        except sqlite3.OperationalError as exc:
+            last_exc = exc
+            if attempt < retries - 1:
+                time.sleep(delay_seconds * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 
 def initialize_database() -> None:
@@ -26,7 +55,7 @@ def initialize_database() -> None:
 
     try:
         try:
-            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA journal_mode = TRUNCATE;")
         except sqlite3.DatabaseError:
             pass
 
@@ -76,6 +105,20 @@ def initialize_database() -> None:
                 progress_percent INTEGER NOT NULL,
                 events_json TEXT NOT NULL,
                 error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS character_vault (
+                vault_id TEXT PRIMARY KEY,
+                canonical_name TEXT NOT NULL,
+                tamil_name TEXT,
+                voice_id TEXT,
+                identity_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )

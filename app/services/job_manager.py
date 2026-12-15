@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 import inspect
 import json
 import queue
+import sqlite3
 import threading
 from typing import Any, Literal
 import uuid
@@ -23,11 +24,14 @@ from app.schemas.source_request import SourceRequest
 from app.schemas.story import CanonicalStory, LearningInfo, StoryMetadata
 from app.services.asset_checkpoint_service import AssetCheckpointService
 from app.services.asset_manifest_builder import AssetManifestBuilder
+from app.services.audio_provider_factory import AudioProviderFactory
+from app.services.character_vault_repository import CharacterVaultRepository
 from app.services.image_provider_factory import ImageProviderFactory
 from app.services.job_repository import JobRecord, JobRepository
 from app.services.production_repository import ProductionRepository
 from app.services.scene_asset_builder import SceneAssetBuilder
 from app.services.scene_prompt_builder import ScenePromptBuilder
+from app.services.speculative_prefetch import SpeculativeMediaPrefetcher
 from app.services.story_repository import StoryRepository
 from app.settings import Settings
 
@@ -122,6 +126,7 @@ class StoryJobManager:
 
         self._lock = threading.Lock()
         self._subscribers: dict[str, list[queue.Queue[dict[str, Any]]]] = {}
+        self._pending_approvals: dict[str, dict[str, Any]] = {}
 
     @staticmethod
     def _infer_render_story_format(record) -> str:
@@ -142,6 +147,8 @@ class StoryJobManager:
         request: SourceRequest,
         target_stage: TargetStage = "media",
         story_format: Literal["standard", "short"] | None = None,
+        pinned_character_ids: list[str] | None = None,
+        pause_after_skeleton: bool = False,
     ) -> JobRecord:
         active_format = (
             story_format.strip().lower()
@@ -159,7 +166,14 @@ class StoryJobManager:
 
         worker = threading.Thread(
             target=self._run_job,
-            args=(job_id, request, target_stage, active_format),
+            args=(
+                job_id,
+                request,
+                target_stage,
+                active_format,
+                list(pinned_character_ids or []),
+                pause_after_skeleton,
+            ),
             daemon=True,
             name=f"story-job-{job_id}",
         )
@@ -175,16 +189,24 @@ class StoryJobManager:
         if record is None:
             raise KeyError(f"Production '{production_id}' not found.")
 
-        job_id = f"job_{uuid.uuid4().hex[:16]}"
-        job = self.job_repository.create(
-            job_id=job_id,
-            story_id=record.story_id,
-            production_id=production_id,
-            target_stage=target_stage,
-            status="queued",
-            current_stage="queued",
-            progress_percent=0,
-        )
+        with self._lock:
+            existing = self.job_repository.find_active_render_job(
+                production_id,
+                target_stage,
+            )
+            if existing is not None:
+                return existing
+
+            job_id = f"job_{uuid.uuid4().hex[:16]}"
+            job = self.job_repository.create(
+                job_id=job_id,
+                story_id=record.story_id,
+                production_id=production_id,
+                target_stage=target_stage,
+                status="queued",
+                current_stage="queued",
+                progress_percent=0,
+            )
 
         worker = threading.Thread(
             target=self._run_render_job,
@@ -318,9 +340,12 @@ class StoryJobManager:
         request: SourceRequest,
         target_stage: TargetStage,
         story_format: str = "standard",
+        pinned_character_ids: list[str] | None = None,
+        pause_after_skeleton: bool = False,
     ) -> None:
         story_id: str | None = None
         production_id: str | None = None
+        prefetcher: SpeculativeMediaPrefetcher | None = None
 
         try:
             self.job_repository.update_status(
@@ -358,6 +383,45 @@ class StoryJobManager:
                 story_id=story_id,
             )
 
+            # Resolve pinned Character Vault identities (if any).
+            pinned_vault_identities = []
+            if pinned_character_ids:
+                vault_repo = CharacterVaultRepository()
+                for vid in pinned_character_ids:
+                    rec = vault_repo.get_by_id(vid)
+                    if rec is not None:
+                        pinned_vault_identities.append(rec.identity)
+
+            # Initialize speculative media prefetcher for media/video jobs.
+            if target_stage in {"media", "video"}:
+                try:
+                    bible = CharacterBibleAgent().build(
+                        story,
+                        pinned_vault_identities=pinned_vault_identities or None,
+                    )
+                    img_prov = ImageProviderFactory.create()
+                    aud_prov = (
+                        AudioProviderFactory.create()
+                        if target_stage == "video"
+                        else None
+                    )
+                    prefetcher = SpeculativeMediaPrefetcher(
+                        story=story,
+                        character_bible=bible,
+                        story_format=story_format,
+                        image_provider=img_prov,
+                        audio_provider=aud_prov,
+                        on_scene_ready=lambda p: self._publish(
+                            job_id,
+                            "scene_asset_ready",
+                            p,
+                            story_id=story_id,
+                            production_id=production_id,
+                        ),
+                    )
+                except Exception:
+                    prefetcher = None
+
             # 2. Screenplay production pipeline
             production_progress = {"percent": 30}
 
@@ -387,6 +451,11 @@ class StoryJobManager:
                     production_progress["percent"] = max(
                         production_progress["percent"], pct
                     )
+                    if prefetcher is not None and payload.get("scenes"):
+                        prefetcher.submit_scenes(
+                            payload["scenes"],
+                            global_visual_style=payload.get("global_visual_style"),
+                        )
 
                 self._publish(
                     job_id,
@@ -404,10 +473,51 @@ class StoryJobManager:
                 )
             else:
                 production_pipeline = self.production_pipeline_factory()
+
+            if pause_after_skeleton:
+                skeleton = production_pipeline.screenplay_agent.plan_skeleton(
+                    story,
+                    story_format=story_format,
+                )
+                with self._lock:
+                    self._pending_approvals[job_id] = {
+                        "story": story,
+                        "skeleton": skeleton,
+                        "target_stage": target_stage,
+                        "story_format": story_format,
+                        "pinned_vault_identities": pinned_vault_identities,
+                        "production_pipeline": production_pipeline,
+                        "prefetcher": prefetcher,
+                    }
+                self._publish(
+                    job_id,
+                    "awaiting_beat_approval",
+                    {
+                        "job_id": job_id,
+                        "story_id": story_id,
+                        "skeleton": skeleton.model_dump(mode="json"),
+                    },
+                    current_stage="awaiting_approval",
+                    progress_percent=38,
+                    story_id=story_id,
+                )
+                self.job_repository.update_status(
+                    job_id,
+                    status="awaiting_approval",
+                    current_stage="awaiting_approval",
+                    progress_percent=38,
+                    story_id=story_id,
+                )
+                return
+
             production_result = production_pipeline.process(
                 story,
                 on_progress=on_production_progress,
             )
+            if prefetcher is not None:
+                prefetcher.shutdown(wait=True)
+                prefetcher = None
+
             if (
                 not production_result.success
                 or production_result.production is None
@@ -447,9 +557,184 @@ class StoryJobManager:
                 production_id=production_id,
                 target_stage=target_stage,
                 story_format=story_format,
+                pinned_vault_identities=pinned_vault_identities or None,
             )
 
         except Exception as exc:
+            if prefetcher is not None:
+                prefetcher.shutdown(wait=False)
+            self._fail_job(
+                job_id,
+                stage="internal_error",
+                errors=[str(exc)],
+                story_id=story_id,
+                production_id=production_id,
+            )
+
+    def approve_beats(
+        self,
+        job_id: str,
+        *,
+        beats: list[dict[str, Any]] | None = None,
+        approved: bool = True,
+    ) -> JobRecord:
+        job = self.job_repository.get(job_id)
+        if job is None:
+            raise KeyError(f"Job '{job_id}' not found.")
+
+        with self._lock:
+            pending = self._pending_approvals.pop(job_id, None)
+
+        if pending is None or job.status != "awaiting_approval":
+            raise ValueError(f"Job '{job_id}' is not awaiting beat approval.")
+
+        if not approved:
+            self._fail_job(
+                job_id,
+                stage="beat_approval",
+                errors=["Director rejected the planned beats."],
+                story_id=job.story_id,
+            )
+            updated = self.job_repository.get(job_id)
+            assert updated is not None
+            return updated
+
+        skeleton = pending["skeleton"]
+        if beats:
+            by_id = {b.get("scene_id"): b for b in beats if isinstance(b, dict)}
+            updated_scenes = []
+            for idx, beat in enumerate(skeleton.scenes):
+                patch = by_id.get(beat.scene_id) or (
+                    beats[idx] if idx < len(beats) and isinstance(beats[idx], dict) else None
+                )
+                if patch:
+                    allowed = {
+                        k: v
+                        for k, v in patch.items()
+                        if k in {
+                            "title",
+                            "duration_seconds",
+                            "purpose",
+                            "location",
+                            "beat_summary",
+                            "emotional_tone",
+                            "transition_hint",
+                        }
+                        and v is not None
+                    }
+                    updated_scenes.append(beat.model_copy(update=allowed))
+                else:
+                    updated_scenes.append(beat)
+            skeleton = skeleton.model_copy(update={"scenes": updated_scenes})
+
+        self.job_repository.update_status(
+            job_id,
+            status="running",
+            current_stage="screenplay",
+            progress_percent=40,
+            story_id=job.story_id,
+        )
+        worker = threading.Thread(
+            target=self._resume_after_approval,
+            args=(job_id, pending, skeleton),
+            daemon=True,
+            name=f"story-approve-{job_id}",
+        )
+        worker.start()
+        resumed = self.job_repository.get(job_id)
+        assert resumed is not None
+        return resumed
+
+    def _resume_after_approval(
+        self,
+        job_id: str,
+        pending: dict[str, Any],
+        skeleton,
+    ) -> None:
+        story = pending["story"]
+        story_id = story.metadata.story_id
+        target_stage = pending["target_stage"]
+        story_format = pending["story_format"]
+        pinned_vault_identities = pending["pinned_vault_identities"]
+        production_pipeline = pending["production_pipeline"]
+        prefetcher = pending["prefetcher"]
+        production_id: str | None = None
+
+        try:
+            def on_progress(event_name: str, payload: dict[str, Any]) -> None:
+                if (
+                    event_name == "act_chunk_expanded"
+                    and prefetcher is not None
+                    and payload.get("scenes")
+                ):
+                    prefetcher.submit_scenes(
+                        payload["scenes"],
+                        global_visual_style=payload.get("global_visual_style"),
+                    )
+                self._publish(
+                    job_id,
+                    event_name,
+                    payload,
+                    story_id=story_id,
+                    production_id=production_id,
+                )
+
+            production = production_pipeline.screenplay_agent.expand_from_skeleton(
+                story,
+                skeleton,
+                on_progress=on_progress,
+                story_format=story_format,
+            )
+            if prefetcher is not None:
+                prefetcher.shutdown(wait=True)
+                prefetcher = None
+
+            production = production_pipeline._normalize_production(
+                production=production,
+                story=story,
+            )
+            validation = production_pipeline._validate_production(
+                production=production,
+                story=story,
+            )
+            if not production_pipeline._validation_passed(validation):
+                self._fail_job(
+                    job_id,
+                    stage="production_validation",
+                    errors=production_pipeline._get_validation_errors(validation),
+                    story_id=story_id,
+                )
+                return
+
+            production_id = production.production_id
+            self.production_repository.save(
+                production=production,
+                story_id=story_id,
+                status="screenplay_ready",
+            )
+
+            if target_stage == "screenplay":
+                self._complete_job(
+                    job_id,
+                    story_id=story_id,
+                    production_id=production_id,
+                    target_stage=target_stage,
+                )
+                return
+
+            self._execute_media_or_video(
+                job_id=job_id,
+                story=story,
+                production=production,
+                story_id=story_id,
+                production_id=production_id,
+                target_stage=target_stage,
+                story_format=story_format,
+                pinned_vault_identities=pinned_vault_identities or None,
+            )
+        except Exception as exc:
+            if prefetcher is not None:
+                prefetcher.shutdown(wait=False)
             self._fail_job(
                 job_id,
                 stage="internal_error",
@@ -597,6 +882,7 @@ class StoryJobManager:
         production_id: str,
         target_stage: Literal["media", "video"],
         story_format: str = "standard",
+        pinned_vault_identities=None,
     ) -> None:
         if _accepts_kwarg(self.media_production_pipeline_factory, "story_format"):
             media_pipeline = self.media_production_pipeline_factory(
@@ -641,10 +927,17 @@ class StoryJobManager:
                 story_id=story_id,
                 production_id=production_id,
             )
+            media_kwargs: dict[str, Any] = {
+                "on_progress": on_media_video_progress,
+            }
+            if pinned_vault_identities is not None and _accepts_kwarg(
+                media_pipeline.process, "pinned_vault_identities"
+            ):
+                media_kwargs["pinned_vault_identities"] = pinned_vault_identities
             media_result = media_pipeline.process(
                 story,
                 production,
-                on_progress=on_media_video_progress,
+                **media_kwargs,
             )
             self.production_repository.save(
                 production=production,
@@ -720,7 +1013,7 @@ class StoryJobManager:
         self,
         job_id: str,
         *,
-        poll_timeout: float = 15.0,
+        poll_timeout: float = 1.0,
     ) -> Iterator[str] | None:
         if self.job_repository.get(job_id) is None:
             return None
@@ -747,7 +1040,11 @@ class StoryJobManager:
                     try:
                         message = sub_queue.get(timeout=poll_timeout)
                     except queue.Empty:
-                        latest = self.job_repository.get(job_id)
+                        try:
+                            latest = self.job_repository.get(job_id)
+                        except sqlite3.OperationalError:
+                            yield ": keepalive\n\n"
+                            continue
                         if latest is None:
                             return
                         if len(latest.events) > sent_count:

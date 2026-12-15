@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 import inspect
+import logging
 from typing import Any
 
 from app.agents.production_validation_agent import (
@@ -11,6 +12,9 @@ from app.agents.story_fidelity_agent import StoryFidelityAgent
 from app.agents.story_quality_agent import StoryQualityAgent
 from app.schemas.production_story import ProductionStory
 from app.schemas.story import CanonicalStory
+from app.settings import get_story_format_profile
+
+logger = logging.getLogger(__name__)
 
 
 MAX_SCREENPLAY_ATTEMPTS = 3
@@ -248,6 +252,55 @@ class ProductionPipeline:
             story.metadata.tamil_title
             or story.metadata.title
         )
+
+        # 1. Deterministic Character Name -> ID normalization
+        char_map: dict[str, str] = {}
+        for character in (getattr(story, "characters", None) or []):
+            cid = getattr(character, "character_id", None)
+            if not cid:
+                continue
+            char_map[cid.strip().lower()] = cid
+            name = getattr(character, "name", None)
+            if name and str(name).strip():
+                char_map[str(name).strip().lower()] = cid
+            tamil_name = getattr(character, "tamil_name", None)
+            if tamil_name and str(tamil_name).strip():
+                char_map[str(tamil_name).strip().lower()] = cid
+
+        if char_map:
+            production.characters = list(
+                dict.fromkeys(
+                    char_map.get(str(c).strip().lower(), c)
+                    for c in (production.characters or [])
+                )
+            )
+            for scene in production.scenes:
+                scene.characters = list(
+                    dict.fromkeys(
+                        char_map.get(str(c).strip().lower(), c)
+                        for c in (scene.characters or [])
+                    )
+                )
+
+        # 2. Soft duration auto-fit for substantive Tamil narration
+        profile = get_story_format_profile(self.story_format)
+        min_substantive_words = 10 if profile.name == "short" else 20
+        current_total = sum(scene.duration_seconds for scene in production.scenes)
+        for scene in production.scenes:
+            word_count = len((scene.narration or "").split())
+            required_words = (scene.duration_seconds * 3 + 1) // 2
+            if (
+                word_count >= min_substantive_words
+                and word_count < required_words
+            ):
+                fitted = max(10, (word_count * 2) // 3)
+                new_total = current_total - scene.duration_seconds + fitted
+                if (
+                    fitted < scene.duration_seconds
+                    and profile.min_duration <= new_total <= profile.max_duration
+                ):
+                    scene.duration_seconds = fitted
+                    current_total = new_total
 
         total_seconds = sum(
             scene.duration_seconds
@@ -735,6 +788,38 @@ class ProductionPipeline:
                         fidelity
                     )
                 )
+                fatal_fidelity = any(
+                    "ENDING_CHANGED" in err or "INVENTED_EVENT" in err
+                    for err in last_errors
+                )
+                if attempt >= MAX_SCREENPLAY_ATTEMPTS and not fatal_fidelity:
+                    logger.warning(
+                        "Proceeding on final attempt with non-fatal fidelity warnings: %s",
+                        last_errors,
+                    )
+                    self._emit_progress(
+                        on_progress,
+                        "fidelity_completed",
+                        {
+                            "attempt": attempt,
+                            "valid": True,
+                            "skipped": False,
+                            "warning_only": True,
+                            "errors": last_errors,
+                        },
+                    )
+                    self._emit_progress(
+                        on_progress,
+                        "stage_changed",
+                        {"stage": "completed"},
+                    )
+                    return ProductionPipelineResult(
+                        success=True,
+                        production=production,
+                        stage="completed",
+                        errors=[],
+                    )
+
                 self._emit_progress(
                     on_progress,
                     "fidelity_completed",

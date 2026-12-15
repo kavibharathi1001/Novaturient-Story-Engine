@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
-from app.services.database import get_connection, initialize_database
+from app.services.database import get_connection, initialize_database, run_with_db_retry
 
 
 @dataclass
@@ -58,63 +58,97 @@ class JobRepository:
         progress_percent: int = 0,
     ) -> JobRecord:
         now = datetime.now(timezone.utc).isoformat()
-        connection = get_connection()
-        try:
-            connection.execute(
-                """
-                INSERT INTO story_jobs (
-                    job_id,
-                    story_id,
-                    production_id,
-                    target_stage,
-                    status,
-                    current_stage,
-                    progress_percent,
-                    events_json,
-                    error,
-                    created_at,
-                    updated_at
+        def _op() -> None:
+            connection = get_connection()
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO story_jobs (
+                        job_id,
+                        story_id,
+                        production_id,
+                        target_stage,
+                        status,
+                        current_stage,
+                        progress_percent,
+                        events_json,
+                        error,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        job_id,
+                        story_id,
+                        production_id,
+                        target_stage,
+                        status,
+                        current_stage,
+                        progress_percent,
+                        "[]",
+                        None,
+                        now,
+                        now,
+                    ),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    job_id,
-                    story_id,
-                    production_id,
-                    target_stage,
-                    status,
-                    current_stage,
-                    progress_percent,
-                    "[]",
-                    None,
-                    now,
-                    now,
-                ),
-            )
-            connection.commit()
-        finally:
-            connection.close()
+                connection.commit()
+            finally:
+                connection.close()
+
+        run_with_db_retry(_op)
 
         created = self.get(job_id)
         assert created is not None
         return created
 
     def get(self, job_id: str) -> JobRecord | None:
-        connection = get_connection()
-        try:
-            row = connection.execute(
-                """
-                SELECT *
-                FROM story_jobs
-                WHERE job_id = ?
-                """,
-                (job_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._row_to_record(row)
-        finally:
-            connection.close()
+        def _op() -> JobRecord | None:
+            connection = get_connection()
+            try:
+                row = connection.execute(
+                    """
+                    SELECT *
+                    FROM story_jobs
+                    WHERE job_id = ?
+                    """,
+                    (job_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                return self._row_to_record(row)
+            finally:
+                connection.close()
+
+        return run_with_db_retry(_op)
+
+    def find_active_render_job(
+        self,
+        production_id: str,
+        target_stage: str,
+    ) -> JobRecord | None:
+        def _op() -> JobRecord | None:
+            connection = get_connection()
+            try:
+                row = connection.execute(
+                    """
+                    SELECT *
+                    FROM story_jobs
+                    WHERE production_id = ?
+                      AND target_stage = ?
+                      AND status IN ('queued', 'running')
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (production_id, target_stage),
+                ).fetchone()
+                if row is None:
+                    return None
+                return self._row_to_record(row)
+            finally:
+                connection.close()
+
+        return run_with_db_retry(_op)
 
     def append_event(
         self,
@@ -128,50 +162,54 @@ class JobRepository:
         production_id: str | None = None,
     ) -> JobRecord | None:
         now = datetime.now(timezone.utc).isoformat()
-        connection = get_connection()
-        try:
-            row = connection.execute(
-                "SELECT * FROM story_jobs WHERE job_id = ?",
-                (job_id,),
-            ).fetchone()
-            if row is None:
-                return None
+        def _op() -> bool:
+            connection = get_connection()
+            try:
+                row = connection.execute(
+                    "SELECT * FROM story_jobs WHERE job_id = ?",
+                    (job_id,),
+                ).fetchone()
+                if row is None:
+                    return False
 
-            events = json.loads(row["events_json"]) if row["events_json"] else []
-            events.append(
-                {
-                    "event": event_name,
-                    "data": payload or {},
-                    "timestamp": now,
-                }
-            )
+                events = json.loads(row["events_json"]) if row["events_json"] else []
+                events.append(
+                    {
+                        "event": event_name,
+                        "data": payload or {},
+                        "timestamp": now,
+                    }
+                )
 
-            connection.execute(
-                """
-                UPDATE story_jobs
-                SET
-                    story_id = COALESCE(?, story_id),
-                    production_id = COALESCE(?, production_id),
-                    current_stage = COALESCE(?, current_stage),
-                    progress_percent = COALESCE(?, progress_percent),
-                    events_json = ?,
-                    updated_at = ?
-                WHERE job_id = ?
-                """,
-                (
-                    story_id,
-                    production_id,
-                    current_stage,
-                    progress_percent,
-                    json.dumps(events, ensure_ascii=False),
-                    now,
-                    job_id,
-                ),
-            )
-            connection.commit()
-        finally:
-            connection.close()
+                connection.execute(
+                    """
+                    UPDATE story_jobs
+                    SET
+                        story_id = COALESCE(?, story_id),
+                        production_id = COALESCE(?, production_id),
+                        current_stage = COALESCE(?, current_stage),
+                        progress_percent = COALESCE(?, progress_percent),
+                        events_json = ?,
+                        updated_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (
+                        story_id,
+                        production_id,
+                        current_stage,
+                        progress_percent,
+                        json.dumps(events, ensure_ascii=False),
+                        now,
+                        job_id,
+                    ),
+                )
+                connection.commit()
+                return True
+            finally:
+                connection.close()
 
+        if not run_with_db_retry(_op):
+            return None
         return self.get(job_id)
 
     def update_status(
@@ -186,36 +224,38 @@ class JobRepository:
         error: str | None = None,
     ) -> JobRecord | None:
         now = datetime.now(timezone.utc).isoformat()
-        connection = get_connection()
-        try:
-            cursor = connection.execute(
-                """
-                UPDATE story_jobs
-                SET
-                    status = ?,
-                    current_stage = COALESCE(?, current_stage),
-                    progress_percent = COALESCE(?, progress_percent),
-                    story_id = COALESCE(?, story_id),
-                    production_id = COALESCE(?, production_id),
-                    error = ?,
-                    updated_at = ?
-                WHERE job_id = ?
-                """,
-                (
-                    status,
-                    current_stage,
-                    progress_percent,
-                    story_id,
-                    production_id,
-                    error,
-                    now,
-                    job_id,
-                ),
-            )
-            connection.commit()
-            if cursor.rowcount == 0:
-                return None
-        finally:
-            connection.close()
+        def _op() -> bool:
+            connection = get_connection()
+            try:
+                cursor = connection.execute(
+                    """
+                    UPDATE story_jobs
+                    SET
+                        status = ?,
+                        current_stage = COALESCE(?, current_stage),
+                        progress_percent = COALESCE(?, progress_percent),
+                        story_id = COALESCE(?, story_id),
+                        production_id = COALESCE(?, production_id),
+                        error = ?,
+                        updated_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (
+                        status,
+                        current_stage,
+                        progress_percent,
+                        story_id,
+                        production_id,
+                        error,
+                        now,
+                        job_id,
+                    ),
+                )
+                connection.commit()
+                return cursor.rowcount > 0
+            finally:
+                connection.close()
 
+        if not run_with_db_retry(_op):
+            return None
         return self.get(job_id)

@@ -212,3 +212,68 @@ def test_job_repository_create_append_event_and_update_status(tmp_path, monkeypa
     assert len(loaded.events) == 1
     assert loaded.events[0]["event"] == "skeleton_planned"
     assert loaded.events[0]["data"]["scene_count"] == 18
+
+
+def test_submit_render_job_deduplicates_active_render_jobs(tmp_path, monkeypatch):
+    import threading
+    from app.services.job_manager import StoryJobManager
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "dedup.db")
+
+    prod_repo = ProductionRepository()
+    job_repo = JobRepository()
+    production = make_production()
+    prod_repo.save(
+        story_id="story_bb_001",
+        production=production,
+        status="screenplay_ready",
+    )
+
+    gate = threading.Event()
+    started = []
+
+    def slow_render(job_id, production_id, target_stage):
+        started.append(job_id)
+        gate.wait(timeout=2.0)
+
+    manager = StoryJobManager(
+        job_repository=job_repo,
+        production_repository=prod_repo,
+    )
+    monkeypatch.setattr(manager, "_run_render_job", slow_render)
+
+    first = manager.submit_render_job(production.production_id, "media")
+    second = manager.submit_render_job(production.production_id, "media")
+    gate.set()
+
+    assert second.job_id == first.job_id
+    assert len(started) == 1
+
+
+def test_concurrent_job_repository_writes_succeed_without_operational_error(
+    tmp_path, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "concurrent.db")
+
+    repo = JobRepository()
+    repo.create(job_id="job_concurrent", target_stage="media")
+
+    def worker(idx: int) -> None:
+        repo.append_event(
+            "job_concurrent",
+            "scene_asset_ready",
+            {"idx": idx},
+            current_stage="media",
+            progress_percent=min(99, idx),
+        )
+        loaded = repo.get("job_concurrent")
+        assert loaded is not None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(worker, range(24)))
+
+    final = repo.get("job_concurrent")
+    assert final is not None
+    assert len(final.events) == 24

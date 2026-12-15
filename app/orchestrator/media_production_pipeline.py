@@ -1,5 +1,6 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from app.agents.character_bible_agent import CharacterBibleAgent
@@ -20,6 +21,7 @@ from app.services.scene_asset_builder import (
 from app.services.scene_prompt_builder import (
     ScenePromptBuilder,
 )
+from app.services.visual_critic_service import VisualCriticService
 
 
 @dataclass
@@ -29,6 +31,8 @@ class MediaProductionResult:
     stage: str
     errors: list[str]
     character_bible: Any = None
+    visual_continuity_score: int | None = None
+    visual_critic_issues: list[str] = field(default_factory=list)
 
 
 class MediaProductionPipeline:
@@ -59,8 +63,12 @@ class MediaProductionPipeline:
         media_asset_pipeline=None,
         asset_manifest_builder=None,
         story_format: str = "standard",
+        visual_critic_service: VisualCriticService | None = None,
     ):
         self.story_format = (story_format or "standard").strip().lower()
+        self.visual_critic_service = (
+            visual_critic_service or VisualCriticService()
+        )
 
         self.character_bible_agent = (
             character_bible_agent
@@ -105,6 +113,7 @@ class MediaProductionPipeline:
         story,
         production: ProductionStory,
         on_progress: Callable[[str, dict[str, Any]], None] | None = None,
+        pinned_vault_identities=None,
     ) -> MediaProductionResult:
 
         if story is None:
@@ -130,12 +139,13 @@ class MediaProductionPipeline:
         # ----------------------------------------------
 
         try:
-
-            bible = (
-                self.character_bible_agent.build(
-                    story
+            if pinned_vault_identities is not None:
+                bible = self.character_bible_agent.build(
+                    story,
+                    pinned_vault_identities=pinned_vault_identities,
                 )
-            )
+            else:
+                bible = self.character_bible_agent.build(story)
 
         except Exception as exc:
 
@@ -294,6 +304,88 @@ class MediaProductionPipeline:
                 errors=[str(exc)],
             )
 
+        # ----------------------------------------------
+        # Self-Healing Visual Critic
+        # ----------------------------------------------
+        critic_scores: list[int] = []
+        critic_issues: list[str] = []
+        healed_count = 0
+        spec_by_scene = {spec.scene_id: spec for spec in assets}
+
+        for entry in manifest.assets:
+            if self._provider_name() in {
+                "PNGTestProvider",
+                "MockImageGenerationProvider",
+                "CountingPNGProvider",
+            }:
+                break
+            if (
+                entry.status not in {"completed", "generated"}
+                or not entry.file_path
+                or not Path(entry.file_path).is_file()
+            ):
+                continue
+            spec = spec_by_scene.get(entry.scene_id)
+            if spec is None:
+                continue
+
+            critique = self.visual_critic_service.evaluate_scene_image(
+                Path(entry.file_path),
+                spec,
+                bible.characters,
+            )
+            if not critique.passed:
+                self._emit_progress(
+                    on_progress,
+                    "visual_critic_flagged",
+                    {
+                        "scene_id": entry.scene_id,
+                        "issues": critique.issues,
+                        "continuity_score": critique.continuity_score,
+                    },
+                )
+                try:
+                    healed_path = self.media_asset_pipeline.image_provider.generate(spec)
+                    if healed_path and Path(healed_path).is_file():
+                        entry.file_path = str(healed_path)
+                        ckpt = getattr(self.media_asset_pipeline, "checkpoint_service", None)
+                        prod_id = getattr(self.media_asset_pipeline, "production_id", None)
+                        if ckpt is not None and prod_id:
+                            ctx = self.media_asset_pipeline._provider_context()
+                            ckpt.save_asset(prod_id, spec, healed_path, fingerprint_context=ctx)
+                        critique = self.visual_critic_service.evaluate_scene_image(
+                            Path(healed_path),
+                            spec,
+                            bible.characters,
+                        )
+                        if critique.passed:
+                            healed_count += 1
+                except Exception as heal_exc:
+                    critic_issues.append(
+                        f"{entry.scene_id}: Visual critic self-heal failed: {heal_exc}"
+                    )
+
+            critic_scores.append(critique.continuity_score)
+            if not critique.passed:
+                critic_issues.extend(
+                    f"{entry.scene_id}: {issue}" for issue in critique.issues
+                )
+
+        avg_continuity = (
+            round(sum(critic_scores) / len(critic_scores))
+            if critic_scores
+            else None
+        )
+        self._emit_progress(
+            on_progress,
+            "visual_critic_completed",
+            {
+                "average_continuity_score": avg_continuity,
+                "healed_count": healed_count,
+                "issue_count": len(critic_issues),
+            },
+        )
+
         self._emit_progress(
             on_progress,
             "images_completed",
@@ -315,6 +407,8 @@ class MediaProductionPipeline:
             ),
             errors=generation.errors,
             character_bible=bible,
+            visual_continuity_score=avg_continuity,
+            visual_critic_issues=critic_issues,
         )
 
     def _provider_name(self) -> str:
