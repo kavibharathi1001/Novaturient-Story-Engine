@@ -26,7 +26,11 @@
 
 ## Sample Generated Output
 
-- **Tamil Cartoon Short (End-to-End Pipeline Output)**: [Watch Sample MP4 (`readmeassets/demo-short.mp4`)](readmeassets/demo-short.mp4)
+- **Tamil Cartoon Short (End-to-End Pipeline Output)**: <video>
+
+https://github.com/user-attachments/assets/24e93cb4-b753-4dd8-bdef-1ec5fe650d56
+
+</video>
   <!-- Optional: Drag & drop your .mp4 in the GitHub web editor below this line to render an inline playable video player -->
 
 ---
