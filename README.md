@@ -1,160 +1,316 @@
 <div align="center">
-  <img src="app/static/studio/novaturient-logo.png" alt="Novaturient Story Engine" width="92" />
-  <h1>Novaturient Story Engine</h1>
-  <p><strong>A Tamil-First Multi-Agent Story Understanding &amp; Animated Production Engine</strong></p>
-  <p>
-    <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13" />
-    <img src="https://img.shields.io/badge/FastAPI-SSE%20%2B%20REST-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-    <img src="https://img.shields.io/badge/SQLite-Blackboard%20State-003B57?logo=sqlite&logoColor=white" alt="SQLite Blackboard" />
-    <img src="https://img.shields.io/badge/Tests-273%20Passing-22c55e" alt="273 Passing Tests" />
-    <img src="https://img.shields.io/badge/Runtime-CPU%20Friendly%20(8GB%20RAM)-f59e0b" alt="CPU Friendly" />
-  </p>
+
+<img src="app/static/studio/novaturient-logo.png" alt="Novaturient Story Engine Logo" width="96" />
+
+# Novaturient Story Engine
+
+**Tamil-First Multi-Agent AI Story & Cartoon Production Studio**
+
+<p>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.13-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.13" /></a>
+  <a href="#api--real-time-sse-reference"><img src="https://img.shields.io/badge/FastAPI-Async%20SSE-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI Async SSE" /></a>
+  <a href="#verification--testing"><img src="https://img.shields.io/badge/Pytest-273%20Passed-2EA44F?style=flat" alt="Pytest 273 Passed" /></a>
+  <a href="#hardware-efficiency--graceful-degradation"><img src="https://img.shields.io/badge/Runtime-CPU%20First%208GB%20RAM-F59E0B?style=flat" alt="CPU First 8GB RAM" /></a>
+  <a href="#author"><img src="https://img.shields.io/badge/Copyright-%C2%A9%202026%20Kavibharathi-111827?style=flat" alt="Copyright 2026 Kavibharathi" /></a>
+</p>
+
+*Deterministic multi-agent orchestration that transforms raw text, web URLs, or `.pdf` storybooks into narrated, animated Tamil YouTube Shorts (`60–120s`) and episodic cartoon stories (`7–9 min`)—engineered to run reliably on consumer CPU hardware.*
+
+<br />
+
+<img src="readmeassets/studio-ui.jpg" alt="Novaturient Story Engine Live Studio UI" width="100%" />
+
 </div>
 
 ---
 
-## Executive Summary
+## Sample Generated Output
 
-**Novaturient Story Engine** is an end-to-end, provider-independent AI storytelling and cartoon production system that transforms raw text, web articles, or `.pdf` storybooks into structured, culturally grounded **Tamil animated videos**—supporting both **60–120s YouTube Shorts** (`6 scenes`) and **7–9 minute Standard episodes** (`16–20 scenes`).
+- **Tamil Cartoon Short (End-to-End Pipeline Output)**: [Watch Sample MP4 (`readmeassets/demo-short.mp4`)](readmeassets/demo-short.mp4)
+  <!-- Optional: Drag & drop your .mp4 in the GitHub web editor below this line to render an inline playable video player -->
 
-Most generative storytelling demos fail in production for five predictable engineering reasons:
-1. **Single-shot LLM truncation & drift:** Asking one prompt for an entire multi-scene screenplay triggers `finish_reason=length`, weak pacing, and dropped plot endings.
-2. **Character identity collapse:** Generating isolated text-to-image prompts causes characters to change clothes, age, and appearance every scene.
-3. **Brittle rate-limit & schema crashes:** Free/low-tier LLM endpoints reject deeply nested strict JSON schemas or fail under tight TPM (tokens-per-minute) windows.
-4. **Non-resumable, wasteful renders:** Editing one line of dialogue forces the entire production—all images, audio, and video—to regenerate from scratch.
-5. **Regional-language neglect:** Treating Tamil as a literal post-hoc translation breaks natural spoken narration, grammar, and cultural rhythm.
+---
 
-**Novaturient Story Engine** solves these as a **systems-engineering problem**: composing deterministic workflows, bounded autonomous agents, a **SQLite Blackboard**, **SHA-256 content-addressed checkpoints**, **speculative parallel prefetching**, and **human-in-the-loop (HITL) control** into a single local-first studio that runs reliably on **Windows / Python 3.13 / 8 GB RAM / Intel i3 CPU (no NVIDIA GPU)**.
+## Executive Overview
 
+Most AI storytelling demos wrap a single LLM prompt around an image API and fail in production due to context truncation, character drift, rate-limit crashes, or full-pipeline re-runs after a single line edit.
+
+**Novaturient Story Engine** solves these failure modes as a **stateful, contract-driven multi-agent production system**. It separates narrative planning, cinematic screenplay synthesis, visual direction, episodic character memory, audio routing, quality inspection, and FFmpeg video assembly into specialized agents coordinated over a persistent SQLite **Blackboard** with real-time **Server-Sent Events (SSE)** streaming and **Human-in-the-Loop (HITL)** editorial control.
+
+### Key Capabilities
+- **Multi-Source Ingestion**: Accepts original Tamil/English prompts, web URLs, or uploaded `.pdf` storybooks (up to 20 MB) via live SSE jobs.
+- **Dual Production Formats**:
+  - **`short`**: 5–8 scenes, `60–120s` runtime (target 6 scenes / 90s), `9:16` (`1080×1920`) vertical Shorts or `16:9` widescreen.
+  - **`standard`**: Multi-act episodic cartoon format (`7–9 min`).
+- **Live Zero-Build Studio UI (`/novaturient` & `/studio`)**: Dark-mode 3-column workspace with live SSE progress, scene-level Tamil script & visual editor, AI scene rewrite, Director Beat-Approval Gate, Character Vault, QA drawer, and selective re-render controls.
+- **CPU-First, Offline-Resilient**: Built and verified on Windows, Python 3.13, Intel i3 CPU, 8 GB RAM, and **no discrete GPU**, with pluggable cloud providers (`Pollinations FLUX`, `NVIDIA NIM`, optional `Colab Wan` hero-scene bridge) and full offline fallbacks (`StorybookImageProvider`, local `Piper` Tamil ONNX TTS, `FFmpeg` Ken Burns motion).
+  
 ---
 
 ## System Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Ingest["1. Deterministic Ingestion & Provenance"]
-        Src["Raw Text / URL / PDF (.pdf)"] --> Ext["FetchAgent / PDFAgent\n-> ExtractionAgent -> RightsAgent"]
-        Ext --> Anal["SourceAnalysisAgent\n(Structured Beat Extraction)"]
-        Anal --> Adapt["StoryAgent\n(Tamil Adaptation + Bounded Excerpt)"]
-        Adapt --> Val1["ValidationAgent + ContentQualityAgent"]
+    subgraph Client["Studio UI (/novaturient | /studio)"]
+        UI["3-Column Live Editor + SSE Stream + QA Drawer"]
     end
 
-    Val1 --> BB[("SQLite Blackboard\nstories · productions · story_jobs · character_vault")]
-
-    subgraph PlanExec["2. Multi-Agent Screenplay & Latency Hiding"]
-        BB --> Plan["Beat Planner\n(SceneSkeleton: 6 or 18 beats)"]
-        Plan -->|"Optional HITL Pause"| Gate{"Director Beat-Approval Gate\n(Edit Beats in /novaturient)"}
-        Gate --> Chunk["Act-Chunked Workers\n(3 scenes/call + rolling tail + bisection)"]
-        Chunk -->|"SSE act_chunk_expanded"| Prefetch["Speculative Parallel Prefetcher\n(ThreadPoolExecutor: Images + Piper TTS)"]
-        Chunk --> Eval["Hybrid Evaluator-Optimizer\n(Deterministic Norm -> Validation -> Fidelity -> Batch Repair)"]
+    subgraph API["FastAPI Control Plane"]
+        JOBS["Job & PDF Endpoints (/api/v1/jobs)"]
+        PROD["Production & Selective Render API (/api/v1/productions)"]
+        VAULT_API["Character Vault API (/api/v1/characters/vault)"]
+        SSE["Real-Time SSE Event Stream (/jobs/{id}/stream)"]
     end
 
-    subgraph Media["3. Narrative-to-Visual Intelligence & Self-Healing Media"]
-        Eval --> Bible["CharacterBibleAgent\n(+ Pinned Character Vault Anchors)"]
-        Bible --> N2V["5-Layer ScenePromptBuilder\n(English Visuals / Tamil Spoken Script)"]
-        N2V --> Img["Pluggable Image Providers\n(Pollinations · NVIDIA NIM · HF · Storybook)"]
-        Prefetch --> Img
-        Img --> Critic["Self-Healing Visual Critic\n(Pillow QA + Auto-Regenerate Flagged Frame)"]
-        Eval --> AudioRouter["Capability Audio Router\n(Narration/Dialogue -> TTS | Music/SFX -> Safe Defer)"]
+    subgraph State["Blackboard & Episodic Memory (SQLite)"]
+        DB_PROD[("productions")]
+        DB_JOBS[("story_jobs")]
+        DB_VAULT[("character_vault")]
+        CKPT[("SHA-256 Asset Checkpoints")]
     end
 
-    subgraph Video["4. Deterministic Assembly & Production QA"]
-        Critic --> Comp["VideoAnimationProvider\n(FFmpeg Ken Burns · Static · Colab Wan Bridge)"]
-        AudioRouter --> Mix["Multi-Track Audio Mixer\n(Speech + Sidechain-Ducked BGM + loudnorm)"]
-        Comp --> Concat["FFmpeg xfade / acrossfade Assembly\n(SHA-256 Scene & Final Checkpoints)"]
-        Mix --> Concat
-        Concat --> QA["ProductionQAService\n(0-100 Cross-Stage Score + Repair List)"]
+    subgraph Agents["Multi-Agent Orchestration Layer"]
+        TPM["90% Sliding-Window TPM Pacer"]
+        STORY["1. StoryAgent (CanonicalStory)"]
+        FIDELITY["2. StoryFidelityAgent (Source Verification)"]
+        CHAR["3. CharacterBibleAgent + Vault Lookup"]
+        PLANNER["4. Beat Planner (SceneSkeleton)"]
+        GATE{"Director Beat-Approval Gate (Optional HITL)"}
+        WORKERS["5. Act-Chunked Screenplay Workers (Adaptive Bisection)"]
+        VISUAL["6. VisualConsistencyAgent + 5-Layer ScenePromptBuilder"]
+        PREFETCH["7. SpeculativeMediaPrefetcher (2-Worker ThreadPool)"]
+        CRITIC["8. VisualCriticService (Local Pillow Self-Healing)"]
     end
 
-    QA --> UI["Dark-Mode Live Studio (/novaturient)\nSSE Progress · Live Tamil Editor · Inline MP4"]
-Multi-Agent Patterns & Working AlgorithmsRather than forcing a single monolithic ReAct loop across the whole pipeline (which burns quota and increases variance), every stage uses the exact agent pattern suited to its determinism and latency profile:1. Deterministic Prompt Chaining + Rule Gates (Ingestion & Fidelity)Pipeline: FetchAgent / PDFAgent -> ExtractionAgent -> RightsAgent -> SourceAnalysisAgent -> StoryAgent -> ValidationAgent.Bounded Source-Excerpt Algorithm: StoryAgent receives both the structured SourceStoryAnalysis JSON and a bounded 1,600-character excerpt preserving the beginning, middle conflict, and exact ending of the source text. This prevents compression loss of Tamil idioms and original endings while staying lean on prompt tokens.2. Two-Stage Planner + Act-Chunked Workers (Screenplay Generation)Stage A — Beat Planner (plan_skeleton): Generates a compact SceneSkeleton (6 scenes for short, 18 scenes for standard) with deterministic duration rebalancing into [60, 120]s or [420, 540]s before expanding prose.Stage B — Act-Chunked Workers (expand_from_skeleton): Expands DEFAULT_ACT_CHUNK_SIZE = 3 scenes per structured call, injecting:Per-scene Tamil narration word-count floor: min_words = ceil(1.5 * duration_seconds) + safety_bufferA rolling 1-scene continuity tail (previous scene's title, final narration line, emotional tone, and transition) to eliminate abrupt act jumps.Adaptive Chunk Bisection Algorithm: If any multi-scene chunk hits finish_reason == "length" (common with reasoning models emitting Tamil UTF-8 tokens), the worker automatically bisects the chunk (3 -> [2, 1] -> [1, 1]) and finishes cleanly instead of failing the job.3. Proactive 90% Sliding-Window TPM Pacer & Dual-Mode Schema GuardAlgorithm (SlidingWindowTPMLimiter): Maintains a thread-safe deque[(timestamp, tokens)] over a 60s sliding window, pre-reserving estimated tokens (chars // 3 + max_completion_tokens) and reconciling against exact API usage (prompt_tokens + completion_tokens) on completion. When rolling usage reaches 90% of GROQ_TPM_BUDGET, the engine sleeps only the exact seconds until the oldest ledger entry exits the window—eliminating reactive 429 retry storms.Schema Resilience: Automatically augments Pydantic v2 JSON schemas so every $defs object satisfies OpenAI/Groq strict: true (required includes all properties, additionalProperties: false). If a provider rejects strict JSON Schema, GroqProvider switches once to json_object mode with an auto-generated compact schema guide while keeping rate-limit retries isolated from schema retries.4. Hybrid Evaluator-Optimizer (Deterministic First, LLM Second)Zero-Cost Normalization: Before calling any LLM evaluator, ProductionPipeline._normalize_production() deterministically maps Tamil/English character names ("மீரா", "Meera") back to canonical IDs ("C1"), deduplicates character lists, and auto-fits natural Tamil narration durations within active format bounds.Layered Gates: ProductionValidationAgent (structural/duration/word-count) runs first; StoryFidelityAgent (semantic event & ending check, with split-check fallback on long scripts) runs only after structural validation passes.Grouped Batch Repair: Repairs failing scenes in batches of batch_size = 3 (falling back to batch_size = 1 per scene only on batch failure), reducing repair LLM calls by ~3x.5. Blackboard Shared State + HITL CheckpointingShared Typed State: CanonicalStory, ProductionStory, CharacterBible, JobState, and CharacterVault live in SQLite (PRAGMA journal_mode=TRUNCATE, busy_timeout=30000, thread RLock, and transient retry wrapper for Windows stability).Director Beat-Approval Gate: When pause_after_skeleton=true, execution pauses at awaiting_approval and streams awaiting_beat_approval via SSE so the creator can edit scene titles, durations, tones, and beat summaries in /novaturient before resuming via POST /api/v1/jobs/{job_id}/approve-beats.Live Single-Scene Edit & AI Rewrite: PATCH /api/v1/productions/{id}/scenes/{scene_id} validates edits live; POST .../rewrite rewrites only the selected scene with neighboring continuity context.6. Speculative Parallel Prefetching (Latency Hiding)As soon as act_chunk_expanded emits a completed chunk of scenes, SpeculativeMediaPrefetcher (ThreadPoolExecutor(max_workers=2)) begins rendering scene images and Piper Tamil narration in the background—turning LLM TPM wait windows into finished media and streaming scene_asset_ready events live to the browser.7. Narrative-to-Visual Intelligence + Self-Healing Visual Critic + Character Vault5-Layer Visual Prompting: Separates Narrative Context (with preceding-scene cue), Character Identity Lock (CharacterVisualIdentity.visual_prompt_anchor), Emotional & Action Context, Cinematic Framing, and Negative Prompt Hygiene.Bilingual Split: Spoken scripts (title, narration, dialogue) remain in natural Tamil for Piper/Edge TTS, while visual fields (visual_description, camera_direction, character_actions) are generated in vivid English so diffusion models render accurate scenes.Self-Healing Visual Critic (VisualCriticService): Inspects every generated PNG locally via Pillow (readability, exact dimensions, pixel standard-deviation variance to catch blank/solid frames, edge density, and soft character palette alignment). Any flagged frame triggers 1 automatic cache-bypassing regeneration before video assembly.Episodic Character Vault: Creators can pin characters from Episode 1 into character_vault so Episode 2+ reuses the exact CharacterVisualIdentity anchor verbatim.8. Content-Addressed SHA-256 Checkpoints & Capability Media RoutingSelective Re-Rendering: Every image, audio, scene video, and final MP4 checkpoint is fingerprinted by SHA-256(asset_spec + provider_context). Editing Scene 3 and clicking Re-Render Images -> Assemble Video reuses unchanged scenes from disk and regenerates only Scene 3.Capability Audio Router: Routes narration and dialogue to TTS providers (piper / edge_tts) and safely defers music / sound_effect specs so non-speech metadata never crashes TTS.Motion & Audio Mixing: VideoAnimationProvider abstracts static, offline CPU ffmpeg_motion (camera-direction-driven Ken Burns zoompan), and colab_wan (Drive queue / HTTP hero-scene offloading with automatic local fallback). FFmpegService chains xfade/acrossfade transitions and mixes speech + sidechain-ducked background music (sidechaincompress + amix + loudnorm).Core Data ContractsAll schemas inherit StrictSchemaModel (ConfigDict(extra="forbid")), enforcing strict structural validation across every agent boundary:CanonicalStory: metadata, source, rights, characters: list[Character], scenes: list[Scene], learning, content_warnings.SceneSkeleton: Lightweight beat plan (scenes: list[SceneBeatOutline]) bridging CanonicalStory and Act Workers.ProductionStory: Full scene-by-scene screenplay (ProductionScene with narration, dialogue, characters, location, camera_direction, visual_description, transition, duration_seconds).CharacterVisualIdentity: Structured visual bible (species, age_description, hair_description, clothing_description, primary_colors, accessories, visual_prompt_anchor).ProductionQualityReport: Cross-stage QA output (quality_score: 0..100, status: PASS|WARN|FAIL, story_metrics, screenplay_metrics, visual_metrics, audio_metrics, video_metrics, issues, recommended_repairs).Repository StructurePlaintext├── app/
-│   ├── main.py                              # FastAPI app, /health, /novaturient & /studio mounts
-│   ├── settings.py                          # Pydantic BaseSettings & story format presets
-│   ├── agents/                              # SourceAnalysis, Story, Screenplay, Fidelity, Validation, CharacterBible, VisualConsistency, PDF, Fetch, Rights
-│   ├── api/                                 # /api/v1/jobs (+ /pdf, /stream, /approve-beats), /productions (+ /render, /quality-report, /assets), /characters/vault, /stories
-│   ├── llm/                                 # LLMProvider ABC, GroqProvider (90% TPM pacer + strict/fallback schema)
-│   ├── orchestrator/                        # Source, Production, MediaProduction, MediaAsset, AudioAsset, VideoAssembly, StoryVideo, StoryToVideo
-│   ├── schemas/                             # Strict Pydantic v2 contracts (CanonicalStory, SceneSkeleton, ProductionStory, CharacterBible, QualityReport)
-│   ├── services/                            # SQLite Blackboard repos, StoryJobManager, SpeculativePrefetch, VisualCritic, ProductionQA, Image/Audio/Animation providers, FFmpeg, SHA-256 checkpoints
-│   └── static/studio/                       # Zero-build dark-mode Live Studio UI (index.html, styles.css, app.js, novaturient-logo.png)
-├── data/                                    # SQLite DB, SHA-256 checkpoints, sample Tamil stories, optional music/
-├── models/piper/                            # Local Tamil Piper ONNX voice model (ta_IN-rasa_male-medium.onnx)
-├── scripts/                                 # CLI batch runner (produce_story_video.py)
-├── tests/                                   # 273+ unit, integration, and FastAPI TestClient tests
-└── tools/ffmpeg/                            # Optional bundled Windows ffmpeg/ffprobe binaries
-Quickstart1. Install DependenciesPowerShellpython -m venv .venv
+    subgraph Media["Pluggable Media & Assembly Layer"]
+        IMG["Image Providers: Pollinations FLUX | NVIDIA NIM | Storybook Fallback"]
+        AUDIO["Capability Audio Router: Piper Tamil ONNX TTS + BGM Ducking + loudnorm"]
+        MOTION["Animation Providers: FFmpeg Ken Burns | Static | Colab Wan Bridge"]
+        FFMPEG["VideoAssemblyPipeline (xfade / acrossfade -> Final MP4)"]
+        QA["ProductionQAService (Continuity & Contract Audit)"]
+    end
+
+    UI <--> JOBS & PROD & VAULT_API
+    SSE --> UI
+    JOBS --> DB_JOBS
+    PROD --> DB_PROD
+    VAULT_API --> DB_VAULT
+
+    JOBS --> STORY
+    STORY --> FIDELITY --> CHAR
+    DB_VAULT -. "Pinned visual_prompt_anchor" .-> CHAR
+    CHAR --> PLANNER --> GATE
+    GATE -- "Approved / Auto" --> WORKERS
+    GATE -. "Paused: awaiting_beat_approval" .-> SSE
+    WORKERS --> VISUAL --> PREFETCH
+
+    TPM -. "Proactive Token Budget Control" .-> STORY & FIDELITY & PLANNER & WORKERS
+    PREFETCH --> IMG --> CRITIC
+    CRITIC -- "Flagged / Blank (Max 1 Regen)" --> IMG
+    CRITIC --> CKPT
+    CKPT --> MOTION
+    WORKERS --> AUDIO
+    MOTION & AUDIO --> FFMPEG --> QA --> DB_PROD
+    QA --> SSE
+```
+
+---
+
+## Agent Working Flow & Execution Algorithm
+
+The pipeline executes asynchronously inside a thread-backed `StoryJobManager`, publishing typed lifecycle events to `story_jobs` so the UI updates in real time without blocking HTTP workers.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Director as User / Director UI
+    participant API as FastAPI + StoryJobManager
+    participant BB as SQLite Blackboard
+    participant LLM as Story / Fidelity / Screenplay Agents
+    participant Prefetch as SpeculativeMediaPrefetcher
+    participant Critic as VisualCriticService
+    participant FFmpeg as Audio + VideoAssemblyPipeline
+
+    Director->>API: POST /api/v1/jobs (or /jobs/pdf)
+    API->>BB: Create job_record (queued) + deduplicate active renders
+    API-->>Director: 202 Accepted (job_id)
+    Director->>API: GET /api/v1/jobs/{id}/stream (SSE)
+
+    API->>LLM: Stage 1-2: Extract CanonicalStory + StoryFidelityAgent check
+    LLM->>BB: Persist CanonicalStory + bounded source excerpt
+    API->>LLM: Stage 3: Build CharacterBible + hydrate pinned Character Vault anchors
+    API->>LLM: Stage 4: Beat Planner -> SceneSkeleton
+
+    opt Director Beat-Approval Gate enabled (pause_after_skeleton=true)
+        API->>BB: Set status = awaiting_beat_approval
+        API-->>Director: SSE event: awaiting_beat_approval
+        Director->>API: POST /api/v1/jobs/{id}/approve-beats (edited beats)
+    end
+
+    loop Act-Chunked Workers (chunk_size=3, rolling 1-scene tail)
+        API->>LLM: Generate ActScenesBatch (guarded by 90% TPM Pacer)
+        alt finish_reason == length
+            LLM->>LLM: Adaptive Chunk Bisection (split chunk & retry)
+        end
+        LLM->>BB: Write validated scenes + deterministic Tamil/English ID normalization
+        LLM-->>Prefetch: Dispatch scene_prompt immediately (ThreadPool max_workers=2)
+        Prefetch->>Critic: Inspect rendered PNG (Pillow blank/artifact check)
+        alt Frame flagged
+            Critic->>Prefetch: Trigger 1 automatic regeneration
+        end
+        Prefetch-->>Director: SSE event: scene_asset_ready
+    end
+
+    API->>FFmpeg: Capability Audio Router (TTS narration/dialogue + BGM sidechain ducking + loudnorm)
+    API->>FFmpeg: Motion (FFmpeg Ken Burns / Colab Wan) + xfade/acrossfade assembly
+    FFmpeg->>BB: Persist Final MP4 + ProductionQAService report
+    API-->>Director: SSE event: completed
+```
+
+### Step-by-Step Pipeline Algorithm
+1. **Bounded Source Ingestion & Canonicalization (`StoryAgent`)**: Extracts plot structure, characters, setting, and morals into a strict `CanonicalStory` schema while forwarding a bounded source excerpt (`MAX_SOURCE_EXCERPT_CHARS=1600`) to prevent context bloat.
+2. **Fidelity Audit (`StoryFidelityAgent`)**: Verifies canonical facts against the source excerpt using compact briefs (`max_completion_tokens=1800`) and a split-check fallback if the model truncates.
+3. **Character Continuity (`CharacterBibleAgent` + Character Vault)**: Resolves characters against the persistent `character_vault` SQLite table. Returning characters reuse their exact pinned `visual_prompt_anchor` verbatim across episodes; new characters are assigned canonical IDs with deterministic Tamil/English name-to-ID normalization.
+4. **Two-Stage Screenplay Synthesis (`ScreenplayAgent`)**:
+   - **Stage A (Orchestrator / Beat Planner)**: Produces a lightweight `SceneSkeleton` of `SceneBeatOutline` items matching the target format (`short` or `standard`).
+   - **Optional HITL Pause**: If `pause_after_skeleton=true`, execution pauses cleanly at `awaiting_beat_approval` until the user edits and confirms beats via `/api/v1/jobs/{id}/approve-beats`.
+   - **Stage B (Act-Chunked Workers)**: Expands beats in chunks (`DEFAULT_ACT_CHUNK_SIZE=3`, `WORKER_MAX_COMPLETION_TOKENS=2600`) passing a rolling 1-scene continuity tail. If a worker hits `finish_reason=length`, it automatically bisects the chunk and retries. Natural Tamil narration length is verified with grouped repair (`batch_size=3`) and soft duration auto-fit.
+5. **Bilingual Split-Channel Visual Direction (`VisualConsistencyAgent` + `ScenePromptBuilder`)**: Keeps spoken narration and dialogue in natural **Tamil** while generating 5-layer structured **English** visual prompts (`scene + subject + action/expression + lighting/style + camera`) plus `DEFAULT_NEGATIVE_PROMPT`, sanitized and bounded (`<=480` chars) for diffusion endpoints.
+6. **Speculative Parallel Prefetching & Visual Critic**: As soon as a scene's prompt is finalized, `SpeculativeMediaPrefetcher` renders its PNG on a bounded 2-worker pool and emits `scene_asset_ready` over SSE while later screenplay chunks are still writing. `VisualCriticService` runs local Pillow checks on every frame, automatically regenerating flagged/blank frames once and recording a `visual_continuity_score`.
+7. **Multi-Track Audio, Motion & Assembly (`VideoAssemblyPipeline`)**:
+   - **Capability Audio Router**: Routes `narration` and `dialogue` to Tamil Piper ONNX TTS while cleanly skipping non-speech `music`/`sound_effect` tags.
+   - **Audio Mixing (`mix_scene_audio`)**: Layers narration, dialogue, and sidechain-ducked BGM normalized with FFmpeg `loudnorm`.
+   - **Visual Motion & Transitions**: Applies `FFmpegMotionAnimationProvider` (offline Ken Burns pan/zoom), `static`, or optional `ColabWanAnimationProvider` hero-scene clips, then stitches scenes with `xfade`/`acrossfade` (`VIDEO_TRANSITION_STYLE`).
+8. **QA Gate (`ProductionQAService`)**: Audits schema validity, asset presence, visual continuity score, and runtime duration ratio before marking the production `video_ready`.
+
+---
+
+## Advanced Agent Patterns & Engineering Efficiency
+
+| Pattern | Implementation in Novaturient | Production Problem Solved & Efficiency Gain |
+| :--- | :--- | :--- |
+| **Blackboard Architecture** | SQLite `productions`, `story_jobs`, and `character_vault` tables behind repository classes | Decouples agents from HTTP lifecycle; enables live SSE inspection, mid-flight HITL edits, and crash recovery |
+| **Two-Stage Orchestrator-Worker** | Beat Planner (`SceneSkeleton`) + Act-Chunked Workers (`chunk_size=3`) with rolling 1-scene tail | Eliminates long-context drift and output-token truncation on 16+ scene screenplays |
+| **Adaptive Chunk Bisection** | Automatic recursive chunk split when LLM returns `finish_reason=length` | Recovers deterministically from token-limit cutoffs instead of failing the entire job |
+| **Proactive 90% TPM Pacer** | Sliding-window token budget tracker (`GROQ_TPM_BUDGET`, `GROQ_TPM_SOFT_LIMIT_RATIO=0.90`) | Prevents HTTP `429` storms on free/low-tier LLM quotas (`8,000–12,000 TPM`) before requests fire |
+| **Strict Schema Contracts** | `StrictSchemaModel` with recursive `required` + `additionalProperties: false` & compact schema guide fallback | Guarantees valid JSON payloads across both strict structured-output and `json_object` fallback modes |
+| **Episodic Memory (Character Vault)** | Persistent `character_vault` storing verbatim `visual_prompt_anchor` strings per series | Preserves character identity across multi-episode stories without fine-tuning LoRAs |
+| **Speculative Parallel Prefetching** | `SpeculativeMediaPrefetcher` (`ThreadPoolExecutor(max_workers=2)`) triggered per finalized scene | Overlaps image generation with remaining screenplay chunks, cutting end-to-end wall-clock latency |
+| **HITL Director Gate** | Stateful `awaiting_beat_approval` pause + `POST /api/v1/jobs/{id}/approve-beats` resume | Lets creators steer plot structure after cheap beat planning—before paying for full scripting or rendering |
+| **Self-Healing Visual Critic** | Local Pillow frame inspection (`VisualCriticService`) with bounded 1-retry regeneration | Catches blank, corrupted, or degenerate diffusion frames automatically with zero extra LLM cost |
+| **Content-Addressed Selective Re-Render** | Provider-aware SHA-256 `fingerprint_context` checkpoints per scene asset | Editing 1 scene in a 16-scene production reuses **15/16 cached PNGs** and re-renders only the modified scene |
+| **Windows SQLite Concurrency Hardening** | `DB_LOCK` (`RLock`), `PRAGMA journal_mode=TRUNCATE`, `busy_timeout=30000`, `run_with_db_retry`, render-job deduplication | Eliminates `sqlite3.OperationalError: disk I/O error` and duplicate render threads under rapid UI clicks |
+
+---
+
+## Hardware Efficiency & Graceful Degradation
+
+Novaturient Story Engine is architected so **no single cloud vendor or local GPU is a single point of failure**:
+
+| Subsystem | Primary / Cloud Mode | Local / Offline Fallback |
+| :--- | :--- | :--- |
+| **Image Generation** | `pollinations` (`gen.pollinations.ai` FLUX Schnell, `~$0.002/image`, `~$0.012` per 6-scene Short) or `nvidia_nim` (`flux-3-image-klein`) | `storybook` (zero-cost local Pillow illustrated fallback) |
+| **Tamil Voice Synthesis** | Local **Piper ONNX** (`models/piper/ta_IN-rasa_male-medium.onnx`) | Runs 100% offline on CPU with deterministic latency |
+| **Scene Animation** | `ffmpeg_motion` (offline CPU Ken Burns pan/zoom) or `colab_wan` (optional personal Colab Pro L4 Wan 2.2 hero-scene bridge) | `static` / `ffmpeg_motion` automatic fallback |
+| **Concurrency** | Bounded 2-worker prefetch pool + single-flight render deduplication | Safe inside 8 GB RAM / Intel i3 CPU envelopes |
+
+---
+
+## Core Data Contracts
+
+Every stage boundary is typed and validated through Pydantic `StrictSchemaModel`:
+
+- **`CanonicalStory`**: Grounded narrative core (`title`, `language`, `characters`, `setting`, `plot_beats`, `moral`, bounded `source_excerpt`).
+- **`SceneSkeleton` / `SceneBeatOutline`**: Lightweight structural blueprint reviewed at the Director Beat-Approval Gate.
+- **`ProductionStory` / `ActScenesBatch`**: Full scene-level production script separating **Tamil spoken fields** (`narration`, `dialogue_lines`) from **English visual direction** (`visual_description`, `location`, `camera_direction`, `character_actions`, `character_expressions`, `transition_hint`, `duration_seconds`).
+- **`QualityReport`**: Machine-verifiable QA payload (`schema_valid`, `missing_assets`, `visual_continuity_score`, `expected_duration_seconds`, `actual_duration_seconds`, warnings).
+
+---
+
+## API & Real-Time SSE Reference
+
+| Method & Endpoint | Purpose |
+| :--- | :--- |
+| `GET /novaturient` · `GET /studio` | Live 3-column Novaturient Story Engine Studio UI |
+| `GET /health` | Provider, FFmpeg/FFprobe, Piper model, and storage health check |
+| `POST /api/v1/jobs` | Submit async text/URL story generation job (`short` or `standard`, optional `pause_after_skeleton`) |
+| `POST /api/v1/jobs/pdf` | Upload a `.pdf` storybook (max 20 MB) and launch an async production job |
+| `GET /api/v1/jobs/{job_id}` | Poll current job status, progress percentage, and stage metadata |
+| `GET /api/v1/jobs/{job_id}/stream` | Subscribe to real-time SSE events (`stage_update`, `awaiting_beat_approval`, `scene_asset_ready`, `completed`) |
+| `POST /api/v1/jobs/{job_id}/approve-beats` | Approve or modify `SceneSkeleton` beats to resume a paused Director Gate job |
+| `GET /api/v1/productions` | List recent productions stored on the SQLite Blackboard |
+| `GET /api/v1/productions/{id}` | Fetch full `ProductionStory` JSON and asset manifest |
+| `PATCH /api/v1/productions/{id}/scenes/{scene_id}` | Edit a single scene's Tamil narration, dialogue, or English visual direction |
+| `POST /api/v1/productions/{id}/scenes/{scene_id}/rewrite` | AI-assisted targeted rewrite of a single scene |
+| `POST /api/v1/productions/{id}/render` | Trigger deduplicated SHA-256 selective image re-render or final MP4 video assembly |
+| `GET /api/v1/productions/{id}/quality-report` | Retrieve `ProductionQAService` audit report and visual continuity score |
+| `GET /api/v1/productions/{id}/assets/image/{scene_id}` | Serve manifest-verified scene PNG |
+| `GET /api/v1/productions/{id}/assets/video` | Stream final assembled MP4 (HTTP `206 Partial Content` range support) |
+| `GET / POST / DELETE /api/v1/characters/vault` | Manage persistent episodic Character Vault entries and pinned visual anchors |
+
+---
+
+## Quick Start
+
+### 1. Prerequisites
+- **Python 3.13+**
+- **FFmpeg & FFprobe** installed and available on `PATH`
+- **Piper Tamil ONNX model** placed at `models/piper/ta_IN-rasa_male-medium.onnx` (and matching `.json` config)
+
+### 2. Install Dependencies
+```powershell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Confirm ffmpeg/ffprobe are available on PATH (or in tools/ffmpeg/) and the Tamil Piper ONNX model is placed under models/piper/.2. Configure .envCode snippet# LLM + Proactive 90% Sliding-Window TPM Pacer
+```
+
+### 3. Configure Environment (`.env`)
+Copy `.env.example` to `.env` and configure your active providers:
+
+```env
+# LLM Provider & Proactive 90% TPM Pacer
 GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=openai/gpt-oss-20b
-GROQ_TPM_BUDGET=8000
+GROQ_MODEL=llama-3.3-70b-versatile
+GROQ_TPM_BUDGET=12000
 GROQ_TPM_SOFT_LIMIT_RATIO=0.90
 
-# Format & Visual Direction
-STORY_FORMAT=short                      # short (60-120s, 6 scenes) | standard (7-9m, 18 scenes)
-SHORT_ASPECT_RATIO=9:16                 # 9:16 (1080x1920) | 16:9 (1920x1080)
-CARTOON_STYLE_PRESET=ghibli_2d          # ghibli_2d | pixar_3d | indian_storybook
-
-# Pluggable Image Provider: pollinations | nvidia_nim | huggingface | storybook (offline)
+# Image Generation Provider (pollinations | nvidia_nim | storybook)
 IMAGE_PROVIDER=pollinations
-POLLINATIONS_API_KEY=sk_your_key_here
-# NVIDIA_API_KEY=nvapi_your_key_here
-# HF_TOKEN=hf_your_token_here
+POLLINATIONS_API_KEY=sk_your_pollinations_secret_key
+POLLINATIONS_MODEL=black-forest-labs/flux.1-schnell
+VISUAL_STYLE_PRESET=ghibli_2d
 
-# Tamil TTS: piper (offline ONNX) | edge_tts | mock
-AUDIO_PROVIDER=piper
+# Motion & Transitions (ffmpeg_motion | static | colab_wan)
+VIDEO_ANIMATION_PROVIDER=ffmpeg_motion
+VIDEO_TRANSITION_STYLE=fade
 
-# Video Motion & Transitions
-ANIMATION_PROVIDER=ffmpeg_motion        # ffmpeg_motion | static | colab_wan
-VIDEO_TRANSITION_STYLE=xfade            # xfade | cut
-VIDEO_TRANSITION_DURATION=0.5
+# Local Tamil TTS (Piper ONNX)
+PIPER_MODEL_PATH=models/piper/ta_IN-rasa_male-medium.onnx
+```
 
-# Optional Mood-Matched Local Background Music
-BACKGROUND_MUSIC_DIR=data/music
-BACKGROUND_MUSIC_VOLUME=0.14
-3. Launch the Live StudioPowerShell.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
-Open http://127.0.0.1:8000/novaturient (or /studio) to:
-1.Paste Tamil/English text, enter a URL, or upload a .pdf storybook.
-2.Optionally enable Director Beat-Approval Gate or pin recurring heroes from the Character Vault.
-3.Watch live SSE progress (skeleton_planned -> act_chunk_expanded -> scene_asset_ready -> visual_critic_completed -> job_completed).
-4.Edit any scene live, run single-scene AI rewrites, inspect the Production QA Report, and selectively re-render only modified scenes into a final MP4.
+### 4. Launch the Studio
+```powershell
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+```
+Open **`http://127.0.0.1:8000/novaturient`** in your browser.
 
+---
 
+## Verification & Testing
 
-Endpoint,Method,Description
-"/novaturient, /studio",GET,Live 3-column dark-mode Storyboard & Tamil Script Workbench
-/health,GET,"Service status + active image_provider, cartoon_style_preset, animation_provider"
-/api/v1/jobs,POST,"Submit async text/URL job (202 Accepted; supports story_format, pause_after_skeleton, pinned_character_ids)"
-/api/v1/jobs/pdf,POST,Upload .pdf storybook (up to 20 MB) into the async SSE pipeline
-/api/v1/jobs/{job_id},GET,"Poll job status, progress percentage, and event log"
-/api/v1/jobs/{job_id}/stream,GET,Native Server-Sent Events (text/event-stream) with persisted event replay
-/api/v1/jobs/{job_id}/approve-beats,POST,Submit edited beats and resume a paused Director Gate job
-/api/v1/productions,GET,List persisted Blackboard productions
-/api/v1/productions/{id},GET,"Fetch full ProductionStory, CharacterBible, and media/video manifests"
-/api/v1/productions/{id}/scenes/{scene_id},PATCH,Live HITL scene edit + deterministic validation feedback
-/api/v1/productions/{id}/scenes/{scene_id}/rewrite,POST,Single-scene AI rewrite with surrounding continuity context
-/api/v1/productions/{id}/render,POST,Selective SHA-256 re-render (media or video) with active-job deduplication
-/api/v1/productions/{id}/quality-report,GET,Cross-stage ProductionQualityReport (0–100)
-/api/v1/productions/{id}/assets/image/{scene_id},GET,Manifest-verified scene PNG asset endpoint
-/api/v1/productions/{id}/assets/video,GET,Manifest-verified assembled MP4 video stream
-/api/v1/characters/vault,GET / POST,List or save recurring CharacterVisualIdentity profiles
-/api/v1/characters/vault/{vault_id},DELETE,Remove a saved vault character
+The repository includes an automated `pytest` suite covering schema enforcement, Blackboard SQLite concurrency, render-job deduplication, TPM pacing, beat-planned act chunking, selective SHA-256 re-rendering, Character Vault continuity, Visual Critic self-healing, PDF ingestion, and SSE streaming:
 
-
-
-
-# 1. Static bytecode check
-
+```powershell
+# Static bytecode check
 .\.venv\Scripts\python.exe -m compileall -q app
 
-# 2. Full unit, agent, checkpoint, & FastAPI TestClient suite (273+ tests)
+# Full unit & pipeline test suite (273 passed; live network/media tests marked separately)
+.\.venv\Scripts\python.exe -u -m pytest -q
+```
 
-.\.venv\Scripts\python.exe -m pytest -q
+---
 
-Design Principles & Hardware PhilosophyStory 
-First & Narrative Fidelity: Visuals serve the narrative; deterministic validation and fidelity gates protect original events, character relationships, and endings.
+## Author
 
-Local-First & Cost-Aware: Engineered to run smoothly on an 8 GB RAM / Intel i3 CPU laptop without a dedicated GPU—with full offline fallbacks (StorybookImageProvider, local Piper ONNX TTS, FFmpegMotionAnimationProvider) and pluggable cloud providers.
-
-Zero-Lock-In Abstraction: Every external dependency (LLM, Image, TTS, Video Animation) sits behind a clean Python interface so models can be swapped via .env without touching orchestration logic.
+Built and engineered by **Kavibharathi**.  
+© 2026 Kavibharathi. All rights reserved.
