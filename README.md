@@ -18,7 +18,7 @@
 
 <br />
 
-<img src="[readmeassets/studio-ui.jpg](https://github.com/kavibharathi1001/kadhai-koodu-story-factory/tree/48a502235a858b2c4dccf70d792c4347695b17da/readmeassets)" alt="Novaturient Story Engine Live Studio UI" width="100%" />
+<img src="readmeassets/studio-ui.png" alt="Novaturient Story Engine Live Studio UI" width="100%" />
 
 </div>
 
