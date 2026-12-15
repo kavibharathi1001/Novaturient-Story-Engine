@@ -1,4 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass
+import inspect
+from typing import Any
 
 from app.agents.production_validation_agent import (
     ProductionValidationAgent,
@@ -81,21 +84,24 @@ class ProductionPipeline:
         validation_agent=None,
         story_quality_agent=None,
         fidelity_agent=None,
+        story_format: str = "standard",
     ):
         # --------------------------------------------------
         # Core agents
         # --------------------------------------------------
 
+        self.story_format = (story_format or "standard").strip().lower()
+
         self.screenplay_agent = (
             screenplay_agent
             if screenplay_agent is not None
-            else ScreenplayAgent()
+            else ScreenplayAgent(story_format=self.story_format)
         )
 
         self.validation_agent = (
             validation_agent
             if validation_agent is not None
-            else ProductionValidationAgent()
+            else ProductionValidationAgent(story_format=self.story_format)
         )
 
         # Track explicit dependency injection.
@@ -376,9 +382,38 @@ class ProductionPipeline:
     # MAIN PIPELINE
     # ======================================================
 
+    @staticmethod
+    def _emit_progress(
+        on_progress: Callable[[str, dict[str, Any]], None] | None,
+        event: str,
+        payload: dict[str, Any],
+    ) -> None:
+        if on_progress is not None:
+            on_progress(event, payload)
+
+    @staticmethod
+    def _accepts_parameter(fn: Any, param_name: str) -> bool:
+        try:
+            signature = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return False
+
+        for param in signature.parameters.values():
+            if (
+                param.name == param_name
+                or param.kind == inspect.Parameter.VAR_KEYWORD
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _accepts_on_progress(cls, fn: Any) -> bool:
+        return cls._accepts_parameter(fn, "on_progress")
+
     def process(
         self,
         story: CanonicalStory,
+        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> ProductionPipelineResult:
         """
         Execute the complete screenplay pipeline.
@@ -414,6 +449,12 @@ class ProductionPipeline:
         # --------------------------------------------------
         # Stage 1 — Story Quality Gate
         # --------------------------------------------------
+
+        self._emit_progress(
+            on_progress,
+            "stage_changed",
+            {"stage": "story_quality"},
+        )
 
         try:
             quality = self._validate_story_quality(
@@ -455,12 +496,31 @@ class ProductionPipeline:
         # Stage 2 — Initial Screenplay Generation
         # --------------------------------------------------
 
+        self._emit_progress(
+            on_progress,
+            "stage_changed",
+            {"stage": "screenplay"},
+        )
+
         try:
-            production = (
-                self.screenplay_agent.generate(
-                    story
+            if (
+                on_progress is not None
+                and self._accepts_on_progress(
+                    self.screenplay_agent.generate
                 )
-            )
+            ):
+                production = (
+                    self.screenplay_agent.generate(
+                        story,
+                        on_progress=on_progress,
+                    )
+                )
+            else:
+                production = (
+                    self.screenplay_agent.generate(
+                        story
+                    )
+                )
 
         except Exception as exc:
             return ProductionPipelineResult(
@@ -511,6 +571,15 @@ class ProductionPipeline:
             # Structural Validation
             # ==============================================
 
+            self._emit_progress(
+                on_progress,
+                "stage_changed",
+                {
+                    "stage": "validation",
+                    "attempt": attempt,
+                },
+            )
+
             try:
                 validation = (
                     self._validate_production(
@@ -542,16 +611,45 @@ class ProductionPipeline:
                         validation
                     )
                 )
+                self._emit_progress(
+                    on_progress,
+                    "validation_completed",
+                    {
+                        "attempt": attempt,
+                        "valid": False,
+                        "error_count": len(last_errors),
+                        "errors": last_errors,
+                    },
+                )
 
             # ==============================================
             # STRUCTURAL VALIDATION PASSED
             # ==============================================
 
             else:
+                self._emit_progress(
+                    on_progress,
+                    "validation_completed",
+                    {
+                        "attempt": attempt,
+                        "valid": True,
+                        "error_count": 0,
+                        "errors": [],
+                    },
+                )
 
                 # ------------------------------------------
                 # Semantic Story Fidelity Gate
                 # ------------------------------------------
+
+                self._emit_progress(
+                    on_progress,
+                    "stage_changed",
+                    {
+                        "stage": "story_fidelity",
+                        "attempt": attempt,
+                    },
+                )
 
                 try:
                     fidelity = (
@@ -577,6 +675,21 @@ class ProductionPipeline:
                 # ------------------------------------------
 
                 if fidelity is None:
+                    self._emit_progress(
+                        on_progress,
+                        "fidelity_completed",
+                        {
+                            "attempt": attempt,
+                            "valid": True,
+                            "skipped": True,
+                            "errors": [],
+                        },
+                    )
+                    self._emit_progress(
+                        on_progress,
+                        "stage_changed",
+                        {"stage": "completed"},
+                    )
                     return ProductionPipelineResult(
                         success=True,
                         production=production,
@@ -591,6 +704,21 @@ class ProductionPipeline:
                 if self._validation_passed(
                     fidelity
                 ):
+                    self._emit_progress(
+                        on_progress,
+                        "fidelity_completed",
+                        {
+                            "attempt": attempt,
+                            "valid": True,
+                            "skipped": False,
+                            "errors": [],
+                        },
+                    )
+                    self._emit_progress(
+                        on_progress,
+                        "stage_changed",
+                        {"stage": "completed"},
+                    )
                     return ProductionPipelineResult(
                         success=True,
                         production=production,
@@ -606,6 +734,16 @@ class ProductionPipeline:
                     self._get_validation_errors(
                         fidelity
                     )
+                )
+                self._emit_progress(
+                    on_progress,
+                    "fidelity_completed",
+                    {
+                        "attempt": attempt,
+                        "valid": False,
+                        "skipped": False,
+                        "errors": last_errors,
+                    },
                 )
 
             # ==============================================
@@ -625,13 +763,19 @@ class ProductionPipeline:
             # ==============================================
 
             try:
+                regen_kwargs = {
+                    "story": story,
+                    "previous": production,
+                    "errors": last_errors,
+                }
+                if self._accepts_parameter(
+                    self.screenplay_agent.regenerate_with_validation_errors,
+                    "story_format",
+                ):
+                    regen_kwargs["story_format"] = self.story_format
                 production = (
                     self.screenplay_agent
-                    .regenerate_with_validation_errors(
-                        story=story,
-                        previous=production,
-                        errors=last_errors,
-                    )
+                    .regenerate_with_validation_errors(**regen_kwargs)
                 )
 
             except Exception as exc:

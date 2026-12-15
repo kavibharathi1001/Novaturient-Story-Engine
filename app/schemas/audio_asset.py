@@ -15,6 +15,7 @@ AudioType = Literal[
 
 AudioStatus = Literal[
     "planned",
+    "skipped",
     "generated",
     "failed",
 ]

@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.agents.character_bible_agent import CharacterBibleAgent
-from app.services.visual_consistency_agent import (
+from app.agents.visual_consistency_agent import (
     VisualConsistencyAgent,
 )
 from app.orchestrator.media_asset_pipeline import (
@@ -26,6 +28,7 @@ class MediaProductionResult:
     manifest: AssetManifest | None
     stage: str
     errors: list[str]
+    character_bible: Any = None
 
 
 class MediaProductionPipeline:
@@ -55,7 +58,10 @@ class MediaProductionPipeline:
         scene_asset_builder=None,
         media_asset_pipeline=None,
         asset_manifest_builder=None,
+        story_format: str = "standard",
     ):
+        self.story_format = (story_format or "standard").strip().lower()
+
         self.character_bible_agent = (
             character_bible_agent
             or CharacterBibleAgent()
@@ -73,7 +79,7 @@ class MediaProductionPipeline:
 
         self.scene_asset_builder = (
             scene_asset_builder
-            or SceneAssetBuilder()
+            or SceneAssetBuilder(story_format=self.story_format)
         )
 
         self.media_asset_pipeline = (
@@ -85,10 +91,20 @@ class MediaProductionPipeline:
             or AssetManifestBuilder()
         )
 
+    @staticmethod
+    def _emit_progress(
+        on_progress: Callable[[str, dict[str, Any]], None] | None,
+        event: str,
+        payload: dict[str, Any],
+    ) -> None:
+        if on_progress is not None:
+            on_progress(event, payload)
+
     def process(
         self,
         story,
         production: ProductionStory,
+        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> MediaProductionResult:
 
         if story is None:
@@ -129,6 +145,16 @@ class MediaProductionPipeline:
                 stage="character_bible",
                 errors=[str(exc)],
             )
+
+        self._emit_progress(
+            on_progress,
+            "character_bible_built",
+            {
+                "story_id": story.metadata.story_id,
+                "production_id": production.production_id,
+                "character_count": len(bible.characters),
+            },
+        )
 
         # ----------------------------------------------
         # Visual Consistency
@@ -268,6 +294,17 @@ class MediaProductionPipeline:
                 errors=[str(exc)],
             )
 
+        self._emit_progress(
+            on_progress,
+            "images_completed",
+            {
+                "story_id": story.metadata.story_id,
+                "production_id": production.production_id,
+                "asset_count": len(manifest.assets),
+                "success": generation.success,
+            },
+        )
+
         return MediaProductionResult(
             success=generation.success,
             manifest=manifest,
@@ -277,6 +314,7 @@ class MediaProductionPipeline:
                 else "media_generation"
             ),
             errors=generation.errors,
+            character_bible=bible,
         )
 
     def _provider_name(self) -> str:

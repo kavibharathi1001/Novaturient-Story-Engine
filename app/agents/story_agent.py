@@ -8,12 +8,56 @@ class StoryAgent:
     Converts SourceStoryAnalysis into a child-friendly
     Tamil CanonicalStory.
 
-    The source analysis is the authoritative narrative
-    representation for this stage.
+    The source analysis and a bounded excerpt of the source
+    story text together form the authoritative narrative
+    reference for this stage.
     """
+
+    MAX_SOURCE_EXCERPT_CHARS = 1600
 
     def __init__(self, llm_provider=None):
         self.llm = llm_provider or GroqProvider()
+
+    @staticmethod
+    def _build_bounded_story_excerpt(
+        story_text: str | None,
+        max_chars: int = MAX_SOURCE_EXCERPT_CHARS,
+    ) -> str:
+        """
+        Return a clean, token-safe excerpt of story_text.
+
+        When the source exceeds max_chars, preserve the beginning,
+        central conflict/middle, and ending so Groq token limits
+        are protected without losing narrative boundaries.
+        """
+        if not story_text:
+            return ""
+
+        cleaned = story_text.strip()
+        if not cleaned or max_chars <= 0:
+            return ""
+
+        if len(cleaned) <= max_chars:
+            return cleaned
+
+        marker = "\n\n[... excerpt omitted for length ...]\n\n"
+        budget = max_chars - (len(marker) * 2)
+        if budget < 300:
+            return cleaned[:max_chars].rstrip()
+
+        head_len = int(budget * 0.45)
+        mid_len = int(budget * 0.25)
+        tail_len = budget - head_len - mid_len
+
+        head = cleaned[:head_len].rstrip()
+        mid_start = max(
+            head_len,
+            (len(cleaned) - mid_len) // 2,
+        )
+        middle = cleaned[mid_start:mid_start + mid_len].strip()
+        tail = cleaned[-tail_len:].lstrip()
+
+        return f"{head}{marker}{middle}{marker}{tail}"
 
     def generate(
         self,
@@ -29,29 +73,37 @@ class StoryAgent:
         source_analysis_json = source_analysis.model_dump_json(
             ensure_ascii=False
         )
+        source_excerpt = self._build_bounded_story_excerpt(
+            story_text
+        )
+
+        excerpt_block = (
+            f"\nSOURCE STORY EXCERPT (AUTHORITATIVE REFERENCE):\n{source_excerpt}\n"
+            if source_excerpt
+            else ""
+        )
 
         prompt = f"""
 You are the Story Adaptation Agent for Kadhai Koodu Story Factory.
 
-Convert the supplied SOURCE STORY ANALYSIS into a faithful,
-child-friendly Tamil CanonicalStory.
+Convert the supplied SOURCE STORY ANALYSIS and SOURCE STORY EXCERPT into a
+faithful, child-friendly Tamil CanonicalStory.
 
-SOURCE STORY ANALYSIS IS AUTHORITATIVE.
+SOURCE STORY ANALYSIS AND EXCERPT ARE AUTHORITATIVE.
 
 CORE FIDELITY
-- Preserve all important characters and relationships.
-- Preserve important objects.
-- Preserve locations.
-- Preserve chronological events.
-- Preserve conflict, climax, resolution, and ending.
+- Preserve all original events, character relationships, and motivations.
+- Preserve important objects and locations.
+- Preserve chronological events, conflict, climax, resolution, and the exact ending.
+- Preserve the original Tamil cultural tone and idioms where present.
 - Do not invent a protagonist, antagonist, major event, subplot,
   relationship, object, location, or alternative ending.
 - Do not replace source characters with generic characters.
 - If the source does not provide information, do not invent it.
 
 TAMIL
-- Write natural, child-friendly Tamil.
-- Preserve the meaning of the original story.
+- Write natural, child-friendly Tamil with warm cultural tone.
+- Preserve the meaning and exact ending of the original story.
 - Preserve proper names when there is no natural Tamil equivalent.
 - Preserve important object meanings.
 
@@ -101,20 +153,29 @@ Do NOT generate:
 - branching paths
 
 OUTPUT
-Return ONLY structured JSON matching CanonicalStory.
+Return ONLY a single JSON object matching CanonicalStory.
 Do not return Markdown, code fences, explanations, or comments.
+Do NOT put `title`, `language`, or scene fields at the top level—ONLY the exact 9 top-level keys below are permitted (no extra keys anywhere):
 
-Required constants:
-language = "ta"
-created_by = "Kadhai Koodu Story Factory"
-schema_version = "1.0.0"
+TOP-LEVEL JSON SKELETON:
+{{
+  "metadata": {{"story_id": "...", "title": "...", "tamil_title": "...", "language": "ta", "age_group": "6-8", "category": "...", "tags": ["..."], "estimated_duration_minutes": 5}},
+  "source": {{"source_id": "src_001", "source_type": "original", "url": null, "title": null, "author": null, "publisher": null, "language": "ta", "fetched_at": null, "content_hash": null}},
+  "rights": {{"status": "UNKNOWN", "reason": "...", "license_name": null, "attribution_required": false, "attribution_text": null, "human_review_required": true}},
+  "characters": [{{"character_id": "...", "name": "...", "tamil_name": "...", "role": "protagonist", "species": "human", "age_description": "...", "personality": ["..."], "appearance": "...", "abilities": [], "relationships": [], "voice_notes": null}}],
+  "scenes": [{{"scene_id": "S1", "order": 1, "scene_type": "narration", "title": "...", "summary": "...", "narration": "...", "dialogue": [], "visual_description": "...", "background_description": "...", "music_mood": null, "sound_effects": [], "choices": [], "estimated_duration_seconds": 30}}],
+  "learning": {{"moral": "...", "values": ["..."], "vocabulary": [], "quiz": []}},
+  "content_warnings": [],
+  "created_by": "Kadhai Koodu Story Factory",
+  "schema_version": "1.0.0"
+}}
 
 Before returning, verify:
 1. Source fidelity is preserved.
-2. Important characters and objects are preserved.
-3. Chronological order is preserved.
-4. Ending is preserved.
-5. No major plot events were invented.
+2. Important characters, relationships, and objects are preserved.
+3. Chronological order and Tamil cultural tone are preserved.
+4. Exact ending is preserved.
+5. No major plot events or subplots were invented.
 6. choices = [] for every scene.
 7. No scene_type is "choice".
 8. language = "ta".
@@ -123,7 +184,7 @@ Before returning, verify:
 
 SOURCE STORY ANALYSIS:
 {source_analysis_json}
-"""
+{excerpt_block}"""
 
         return self.llm.generate_structured(
             prompt=prompt,

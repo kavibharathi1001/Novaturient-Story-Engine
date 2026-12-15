@@ -1,15 +1,26 @@
 ﻿import os
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 from app.services.edge_tts_provider import EdgeTTSProvider
 from app.services.mock_audio_provider import MockAudioProvider
 from app.services.piper_audio_provider import PiperAudioProvider
 
 
-# Load project .env when the factory is used directly.
-# Existing process environment variables still take precedence.
-load_dotenv(override=False)
+def _seed_audio_env_once() -> None:
+    env_values = dotenv_values(".env")
+    for key in (
+        "AUDIO_PROVIDER",
+        "AUDIO_OUTPUT_DIR",
+        "AUDIO_TTS_VOICE",
+        "PIPER_MODEL_PATH",
+    ):
+        value = env_values.get(key)
+        if value is not None:
+            os.environ.setdefault(key, value)
+
+
+_seed_audio_env_once()
 
 
 class AudioProviderFactory:

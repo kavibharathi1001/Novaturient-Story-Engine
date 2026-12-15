@@ -4,23 +4,33 @@ from app.schemas.character_bible import CharacterVisualIdentity
 from app.schemas.production_story import ProductionStory
 
 
+DEFAULT_NEGATIVE_PROMPT = (
+    "inconsistent character design, character outfit change, "
+    "different clothing, different colors, hair or fur color change, "
+    "different hairstyle, different age, missing accessories, "
+    "distorted face, deformed hands, extra limbs, duplicate characters, "
+    "embedded text, subtitles, watermark, split panels, collage"
+)
+
+
 @dataclass
 class SceneVisualPrompt:
     scene_id: str
     prompt: str
     character_ids: list[str]
+    negative_prompt: str = DEFAULT_NEGATIVE_PROMPT
 
 
 class ScenePromptBuilder:
     """
-    Converts a validated production scene and Character Bible
-    into a deterministic, production-ready visual-generation prompt.
+    Converts validated production scenes and the Character Bible
+    into structured 5-layer Narrative-to-Visual image prompts:
 
-    Design principles:
-    - Canonical character identity is preserved.
-    - Scene-specific actions are separated from identity.
-    - Environment-only scenes do not invent characters.
-    - Prompts remain deterministic and provider-independent.
+    1. Narrative Context (purpose, preceding-scene continuity, transition mood)
+    2. Character Identity Lock (verbatim visual_prompt_anchor + wardrobe/colors)
+    3. Emotional & Action Context (actions, expressions, music mood)
+    4. Cinematic Visual Framing (location, camera_direction, lighting, global style)
+    5. Negative Prompt Hygiene (anti-drift, no text/watermark, no split panels)
     """
 
     def build(
@@ -39,6 +49,16 @@ class ScenePromptBuilder:
             character.character_id: character
             for character in character_bible
         }
+
+        ordered_scenes = sorted(
+            production.scenes,
+            key=lambda item: item.order,
+        )
+        previous_by_scene_id: dict[str, object | None] = {}
+        prev_scene = None
+        for scene in ordered_scenes:
+            previous_by_scene_id[scene.scene_id] = prev_scene
+            prev_scene = scene
 
         results: list[SceneVisualPrompt] = []
 
@@ -64,6 +84,7 @@ class ScenePromptBuilder:
                 production=production,
                 scene=scene,
                 character_descriptions=character_descriptions,
+                previous_scene=previous_by_scene_id.get(scene.scene_id),
             )
 
             results.append(
@@ -71,6 +92,7 @@ class ScenePromptBuilder:
                     scene_id=scene.scene_id,
                     prompt=prompt,
                     character_ids=list(scene.characters),
+                    negative_prompt=DEFAULT_NEGATIVE_PROMPT,
                 )
             )
 
@@ -156,6 +178,7 @@ VISUAL PROMPT ANCHOR:
         production: ProductionStory,
         scene,
         character_descriptions: list[str],
+        previous_scene=None,
     ) -> str:
 
         characters = (
@@ -188,163 +211,61 @@ VISUAL PROMPT ANCHOR:
             else "neutral"
         )
 
+        if previous_scene is not None:
+            continuity_cue = (
+                f"Continues from scene {previous_scene.scene_id} "
+                f"(order {previous_scene.order}: '{previous_scene.title}', "
+                f"location='{previous_scene.location}', "
+                f"transition='{previous_scene.transition}')."
+            )
+        else:
+            continuity_cue = "Opening scene — establish the story world clearly."
+
         return f"""
 PRODUCTION IMAGE PROMPT
 =======================
 
-Create a production-ready frame for a Tamil children's animated
-story.
-
-The generated image must represent ONLY this established story scene.
-Do not add unrelated characters, objects, locations, or events.
+Create a single cohesive production frame for a Tamil children's animated story.
+Represent ONLY this established story scene without extra characters or text.
 
 --------------------------------------------------
-GLOBAL VISUAL STYLE
+1. NARRATIVE CONTEXT
 --------------------------------------------------
-
-{production.global_visual_style}
-
-Language / cultural context:
-Tamil children's storytelling.
-
-Visual direction:
-Clean, polished, expressive children's animation.
-Strong silhouette readability.
-Clear foreground, middle ground, and background separation.
-Readable composition suitable for later video animation.
+Scene ID: {scene.scene_id} (Order {scene.order})
+Scene title: {scene.title}
+Story purpose: {scene.purpose}
+Continuity cue: {continuity_cue}
+Transition mood: {scene.transition}
 
 --------------------------------------------------
-SCENE IDENTITY
+2. CHARACTER IDENTITY LOCK
 --------------------------------------------------
-
-Scene ID:
-{scene.scene_id}
-
-Scene number:
-{scene.order}
-
-Scene title:
-{scene.title}
-
-Scene purpose:
-{scene.purpose}
-
-Location:
-{scene.location}
-
---------------------------------------------------
-SCENE CONTENT
---------------------------------------------------
-
-Visual description:
-{scene.visual_description}
-
-Character actions:
-{actions}
-
-Character expressions:
-{expressions}
-
---------------------------------------------------
-CHARACTERS
---------------------------------------------------
+Preserve every canonical character's exact clothing, primary colors,
+hair/fur, eyes, and signature accessories verbatim:
 
 {characters}
 
 --------------------------------------------------
-CAMERA
+3. EMOTIONAL & ACTION CONTEXT
 --------------------------------------------------
-
-{scene.camera_direction}
-
-Composition:
-Use a visually balanced cinematic composition.
-Keep important characters and story objects clearly visible.
-Avoid unnecessary visual clutter.
+Character actions: {actions}
+Character expressions: {expressions}
+Music mood atmosphere: {music_mood}
+Sound effects context: {sound_effects}
 
 --------------------------------------------------
-LIGHTING AND ATMOSPHERE
+4. CINEMATIC VISUAL FRAMING
 --------------------------------------------------
-
-Create lighting appropriate to the established location,
-time, mood, and story context.
-
-Music mood:
-{music_mood}
-
-Sound effects context:
-{sound_effects}
+Location: {scene.location}
+Camera direction: {scene.camera_direction}
+Global visual style: {production.global_visual_style}
+Scene visual description: {scene.visual_description}
+Lighting & composition: Child-friendly Tamil cultural storytelling lighting
+appropriate to location and mood; strong silhouette readability; clear
+foreground, middle ground, and background separation.
 
 --------------------------------------------------
-TRANSITION
+5. NEGATIVE PROMPT HYGIENE
 --------------------------------------------------
-
-{scene.transition}
-
---------------------------------------------------
-CHARACTER CONSISTENCY — HARD RULES
---------------------------------------------------
-
-For every listed character:
-
-1. Preserve the exact canonical character identity.
-2. Preserve the established age.
-3. Preserve the established species.
-4. Preserve the established body design.
-5. Preserve the established face.
-6. Preserve the established hair.
-7. Preserve the established eye appearance.
-8. Preserve the established skin/body color.
-9. Preserve the established clothing.
-10. Preserve the established clothing colors.
-11. Preserve all signature accessories.
-12. Preserve distinctive identifying features.
-13. Preserve the established visual prompt anchor.
-14. Do not redesign the character for this scene.
-15. Do not change the character's apparent age.
-16. Do not change clothing between scenes unless the
-    canonical story explicitly establishes a change.
-
---------------------------------------------------
-SCENE INTEGRITY — HARD RULES
---------------------------------------------------
-
-1. Do not invent characters.
-2. Do not remove listed characters.
-3. Do not replace one character with another.
-4. Do not create unnamed background characters
-   unless they are explicitly required by the scene.
-5. Do not introduce unrelated objects.
-6. Do not change the established location.
-7. Do not change the story event.
-8. Do not contradict the production screenplay.
-9. Keep the composition child-friendly.
-10. Preserve continuity with surrounding scenes.
-
---------------------------------------------------
-ENVIRONMENT-ONLY SCENE RULE
---------------------------------------------------
-
-If no characters are listed:
-
-- Do not invent characters.
-- Focus on the location, environment, objects,
-  atmosphere, lighting, and story context.
-- Treat the frame as an intentional environment-focused shot.
-
---------------------------------------------------
-FINAL VISUAL REQUIREMENT
---------------------------------------------------
-
-The final frame should look like part of the SAME animated film
-as every other scene.
-
-Maintain consistent:
-- character design
-- proportions
-- color palette
-- animation style
-- visual language
-- cinematic quality
-- cultural setting
+{DEFAULT_NEGATIVE_PROMPT}
 """.strip()

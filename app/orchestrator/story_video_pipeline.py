@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+import inspect
+from typing import Any
 
 from app.orchestrator.audio_asset_pipeline import AudioAssetPipeline
 from app.orchestrator.video_assembly_pipeline import VideoAssemblyPipeline
@@ -10,7 +13,7 @@ from app.services.audio_asset_builder import AudioAssetBuilder
 from app.services.audio_manifest_builder import AudioManifestBuilder
 from app.services.audio_provider_factory import AudioProviderFactory
 from pathlib import Path
-
+from app.services.asset_checkpoint_service import AssetCheckpointService
 
 @dataclass
 class StoryVideoResult:
@@ -18,6 +21,8 @@ class StoryVideoResult:
     audio_manifest: AudioManifest | None = None
     video_manifest: VideoManifest | None = None
     errors: list[str] = field(default_factory=list)
+    image_manifest: Any = None
+    character_bible: Any = None
 
 
 class StoryVideoPipeline:
@@ -30,7 +35,11 @@ class StoryVideoPipeline:
         video_pipeline=None,
         audio_asset_builder=None,
         audio_manifest_builder=None,
+        audio_checkpoint_service=None,
+        story_format: str = "standard",
+        short_aspect_ratio: str | None = None,
     ):
+        self.story_format = (story_format or "standard").strip().lower()
         self.media_pipeline = media_pipeline
 
         self.audio_provider = (
@@ -39,14 +48,26 @@ class StoryVideoPipeline:
             else AudioProviderFactory.create()
         )
 
+        self.audio_checkpoint_service = (
+            audio_checkpoint_service
+            if audio_checkpoint_service is not None
+            else AssetCheckpointService(
+                root_dir="data/checkpoints/audio_assets"
+            )
+        )
+
         self.audio_pipeline = AudioAssetPipeline(
-            self.audio_provider
+            self.audio_provider,
+            checkpoint_service=self.audio_checkpoint_service,
         )
 
         self.video_pipeline = (
             video_pipeline
             if video_pipeline is not None
-            else VideoAssemblyPipeline()
+            else VideoAssemblyPipeline(
+                story_format=self.story_format,
+                short_aspect_ratio=short_aspect_ratio,
+            )
         )
 
         self.audio_asset_builder = (
@@ -61,13 +82,57 @@ class StoryVideoPipeline:
             else AudioManifestBuilder()
         )
 
-    def process(self, story, production) -> StoryVideoResult:
+    @staticmethod
+    def _emit_progress(
+        on_progress: Callable[[str, dict[str, Any]], None] | None,
+        event: str,
+        payload: dict[str, Any],
+    ) -> None:
+        if on_progress is not None:
+            on_progress(event, payload)
+
+    @staticmethod
+    def _accepts_on_progress(fn: Any) -> bool:
+        try:
+            signature = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return False
+
+        for param in signature.parameters.values():
+            if (
+                param.name == "on_progress"
+                or param.kind == inspect.Parameter.VAR_KEYWORD
+            ):
+                return True
+        return False
+
+    def process(
+        self,
+        story,
+        production,
+        on_progress: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> StoryVideoResult:
+        self._emit_progress(
+            on_progress,
+            "stage_changed",
+            {"stage": "media"},
+        )
         # 1. Generate scene images.
         try:
-            media_result = self.media_pipeline.process(
-                story,
-                production,
-            )
+            if (
+                on_progress is not None
+                and self._accepts_on_progress(self.media_pipeline.process)
+            ):
+                media_result = self.media_pipeline.process(
+                    story,
+                    production,
+                    on_progress=on_progress,
+                )
+            else:
+                media_result = self.media_pipeline.process(
+                    story,
+                    production,
+                )
         except Exception as exc:
             return StoryVideoResult(
                 success=False,
@@ -153,6 +218,11 @@ class StoryVideoPipeline:
         #     )
 
         # 2. Build the audio plan.
+        self._emit_progress(
+            on_progress,
+            "stage_changed",
+            {"stage": "audio"},
+        )
         try:
             audio_specs = self.audio_asset_builder.build(
                 production
@@ -232,6 +302,19 @@ class StoryVideoPipeline:
             )
 
         # 4. Assemble scene videos and concatenate the final MP4.
+        self._emit_progress(
+            on_progress,
+            "audio_completed",
+            {
+                "production_id": production.production_id,
+                "asset_count": len(audio_manifest.assets),
+            },
+        )
+        self._emit_progress(
+            on_progress,
+            "stage_changed",
+            {"stage": "video"},
+        )
         try:
             video_manifest = self.video_pipeline.process(
                 story=production,
@@ -264,9 +347,8 @@ class StoryVideoPipeline:
                 ],
             )
 
-        # The 8-minute production contract is 420-540 seconds. Do not
-        # report a full-length production as successful if the MP4 is much
-        # shorter than its declared scene durations.
+        # Enforce strict 0.85 ratio for standard long-form videos (>= 420s),
+        # and relaxed short-format guard for short stories (60s-120s).
         expected_seconds = sum(
             float(scene.duration_seconds)
             for scene in production.scenes
@@ -274,7 +356,17 @@ class StoryVideoPipeline:
         actual_seconds = float(
             getattr(video_manifest, "total_duration_seconds", 0.0) or 0.0
         )
-        if expected_seconds >= 420 and actual_seconds < expected_seconds * 0.85:
+        if expected_seconds >= 420:
+            minimum_allowed_seconds = expected_seconds * 0.85
+        elif self.story_format == "short" or expected_seconds >= 60:
+            minimum_allowed_seconds = max(45.0, expected_seconds * 0.65)
+        else:
+            minimum_allowed_seconds = None
+
+        if (
+            minimum_allowed_seconds is not None
+            and actual_seconds < minimum_allowed_seconds
+        ):
             return StoryVideoResult(
                 success=False,
                 audio_manifest=audio_manifest,
@@ -286,10 +378,22 @@ class StoryVideoPipeline:
                 ],
             )
 
+        self._emit_progress(
+            on_progress,
+            "video_completed",
+            {
+                "production_id": production.production_id,
+                "final_video_path": video_manifest.final_video_path,
+                "total_duration_seconds": video_manifest.total_duration_seconds,
+            },
+        )
+
         return StoryVideoResult(
             success=True,
             audio_manifest=audio_manifest,
             video_manifest=video_manifest,
+            image_manifest=image_manifest,
+            character_bible=getattr(media_result, "character_bible", None),
         )
 
     @staticmethod

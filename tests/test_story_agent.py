@@ -138,3 +138,116 @@ def test_story_agent_generates_from_source_analysis():
     assert story.metadata.title
     assert story.characters
     assert story.scenes
+
+
+def test_story_agent_forwards_bounded_story_text_to_prompt():
+    captured = {}
+
+    class RecordingLLM:
+        def generate_structured(self, prompt, response_model, max_completion_tokens=4000):
+            captured["prompt"] = prompt
+            captured["response_model"] = response_model
+            captured["max_completion_tokens"] = max_completion_tokens
+            return "stub_canonical_story"
+
+    analysis = SourceStoryAnalysis(
+        title="Kind Grandmother",
+        language="ta",
+        genre="folktale",
+        setting="Tamil village",
+        characters=[
+            SourceCharacter(
+                name="Paati",
+                role="protagonist",
+                description="Kind elderly grandmother",
+            )
+        ],
+        beginning="Paati lived in a village.",
+        major_events=[
+            SourceEvent(
+                event_id="E1",
+                order=1,
+                description="Paati gave water to a thirsty bird.",
+                characters_involved=["Paati"],
+                location="Garden",
+            )
+        ],
+        central_conflict="A bird was thirsty.",
+        climax="Paati placed a bowl of water.",
+        resolution="The bird drank happily.",
+        ending="Children also started helping birds.",
+        important_details=["water bowl"],
+    )
+
+    agent = StoryAgent(llm_provider=RecordingLLM())
+    short_text = "அன்பான பாட்டி தன் தோட்டத்தில் பறவைக்குத் தண்ணீர் வைத்தார்."
+    result = agent.generate(story_text=short_text, source_analysis=analysis)
+
+    assert result == "stub_canonical_story"
+    assert short_text in captured["prompt"]
+    assert "SOURCE STORY EXCERPT" in captured["prompt"]
+
+    # Long source text is bounded while preserving beginning and ending.
+    beginning = "BEGINNING_MARKER_" + ("A" * 2000)
+    middle = "_MIDDLE_MARKER_" + ("B" * 2000)
+    ending = "_ENDING_MARKER_" + ("C" * 200)
+    long_text = beginning + middle + ending
+
+    agent.generate(story_text=long_text, source_analysis=analysis)
+    bounded_prompt = captured["prompt"]
+
+    assert "BEGINNING_MARKER_" in bounded_prompt
+    assert "_ENDING_MARKER_" in bounded_prompt
+    assert "excerpt omitted for length" in bounded_prompt
+    assert len(bounded_prompt) < len(long_text) + 4000
+
+
+def test_story_agent_prompt_includes_canonical_skeleton_and_1600_char_cap():
+    captured = {}
+
+    class RecordingLLM:
+        def generate_structured(self, prompt, response_model, max_completion_tokens=4000):
+            captured["prompt"] = prompt
+            return "stub"
+
+    analysis = SourceStoryAnalysis(
+        title="Kind Grandmother",
+        language="ta",
+        genre="folktale",
+        setting="Tamil village",
+        characters=[],
+        beginning="Paati lived in a village.",
+        major_events=[],
+        central_conflict="A bird was thirsty.",
+        climax="Paati placed water.",
+        resolution="The bird drank.",
+        ending="Children helped birds.",
+        important_details=[],
+    )
+
+    assert StoryAgent.MAX_SOURCE_EXCERPT_CHARS == 1600
+
+    long_text = "START_" + ("X" * 2400) + "_END"
+    excerpt = StoryAgent._build_bounded_story_excerpt(long_text)
+    assert len(excerpt) <= 1600
+    assert excerpt.startswith("START_")
+    assert excerpt.endswith("_END")
+
+    agent = StoryAgent(llm_provider=RecordingLLM())
+    agent.generate(story_text=long_text, source_analysis=analysis)
+
+    prompt = captured["prompt"]
+    assert "TOP-LEVEL JSON SKELETON:" in prompt
+    for key in (
+        '"metadata"',
+        '"source"',
+        '"rights"',
+        '"characters"',
+        '"scenes"',
+        '"learning"',
+        '"content_warnings"',
+        '"created_by"',
+        '"schema_version"',
+    ):
+        assert key in prompt
+    assert "X" * 2000 not in prompt

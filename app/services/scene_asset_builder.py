@@ -1,6 +1,10 @@
 from app.schemas.media_asset import SceneAssetSpec
 from app.schemas.production_story import ProductionStory
-from app.services.scene_prompt_builder import SceneVisualPrompt
+from app.services.scene_prompt_builder import (
+    DEFAULT_NEGATIVE_PROMPT,
+    SceneVisualPrompt,
+)
+from app.settings import get_story_format_profile
 
 
 class SceneAssetBuilder:
@@ -12,10 +16,20 @@ class SceneAssetBuilder:
     image-generation provider.
     """
 
+    def __init__(
+        self,
+        story_format: str = "standard",
+        short_aspect_ratio: str | None = None,
+    ) -> None:
+        self.story_format = (story_format or "standard").strip().lower()
+        self.short_aspect_ratio = short_aspect_ratio
+
     def build(
         self,
         production: ProductionStory,
         prompts: list[SceneVisualPrompt],
+        story_format: str | None = None,
+        short_aspect_ratio: str | None = None,
     ) -> list[SceneAssetSpec]:
 
         if production is None:
@@ -27,6 +41,11 @@ class SceneAssetBuilder:
             raise ValueError(
                 "Scene prompts are required."
             )
+
+        profile = get_story_format_profile(
+            story_format or self.story_format,
+            short_aspect_ratio=short_aspect_ratio or self.short_aspect_ratio,
+        )
 
         prompt_map = {
             item.scene_id: item
@@ -53,17 +72,14 @@ class SceneAssetBuilder:
                 asset_type="image",
                 prompt=scene_prompt.prompt,
                 character_ids=scene_prompt.character_ids,
-                width=1920,
-                height=1080,
-                aspect_ratio="16:9",
+                width=profile.width,
+                height=profile.height,
+                aspect_ratio=profile.aspect_ratio,
                 visual_style=production.global_visual_style,
                 consistency_required=True,
                 negative_prompt=(
-                    "inconsistent character design, "
-                    "different clothing, different age, "
-                    "different hairstyle, distorted face, "
-                    "extra limbs, duplicate characters, "
-                    "text, watermark"
+                    getattr(scene_prompt, "negative_prompt", None)
+                    or DEFAULT_NEGATIVE_PROMPT
                 ),
             )
 

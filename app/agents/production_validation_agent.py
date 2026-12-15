@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from app.schemas.production_story import ProductionStory
 from app.schemas.story import CanonicalStory
+from app.settings import StoryFormatProfile, get_story_format_profile
 
 @dataclass
 class ProductionValidationIssue:
@@ -39,12 +40,17 @@ class ProductionValidationResult:
 
 class ProductionValidationAgent:
 
+    def __init__(self, story_format: str = "standard") -> None:
+        self.story_format = (story_format or "standard").strip().lower()
+
     def validate(
         self,
         production: ProductionStory,
         canonical_story: CanonicalStory,
+        story_format: str | None = None,
     ) -> ProductionValidationResult:
 
+        profile = get_story_format_profile(story_format or self.story_format)
         issues: list[ProductionValidationIssue] = []
 
         # ---------------------------------------------------------
@@ -63,6 +69,7 @@ class ProductionValidationAgent:
         self._validate_scenes(
             production,
             issues,
+            profile=profile,
         )
 
         # Narration must be long enough to plausibly support each scene.
@@ -78,6 +85,7 @@ class ProductionValidationAgent:
         self._validate_duration(
             production,
             issues,
+            profile=profile,
         )
 
         # ---------------------------------------------------------
@@ -150,7 +158,9 @@ class ProductionValidationAgent:
         self,
         production,
         issues,
+        profile: StoryFormatProfile | None = None,
     ) -> None:
+        profile = profile or get_story_format_profile(self.story_format)
 
         if not production.scenes:
 
@@ -173,33 +183,31 @@ class ProductionValidationAgent:
         )
 
         # =========================================================
-        # 8-MINUTE PRODUCTION CONTRACT
-        #
-        # 16-20 scenes
+        # FORMAT PRODUCTION CONTRACT
         # =========================================================
 
-        if scene_count < 16:
+        if scene_count < profile.min_scenes:
 
             issues.append(
                 ProductionValidationIssue(
                     code="TOO_FEW_SCENES",
                     message=(
                         "Production screenplay must "
-                        "contain at least 16 scenes."
+                        f"contain at least {profile.min_scenes} scenes."
                     ),
                     severity="ERROR",
                     path="scenes",
                 )
             )
 
-        elif scene_count > 20:
+        elif scene_count > profile.max_scenes:
 
             issues.append(
                 ProductionValidationIssue(
                     code="TOO_MANY_SCENES",
                     message=(
                         "Production screenplay must "
-                        "contain no more than 20 scenes."
+                        f"contain no more than {profile.max_scenes} scenes."
                     ),
                     severity="ERROR",
                     path="scenes",
@@ -353,24 +361,18 @@ class ProductionValidationAgent:
         self,
         production: ProductionStory,
         issues: list[ProductionValidationIssue],
+        profile: StoryFormatProfile | None = None,
     ) -> None:
+        profile = profile or get_story_format_profile(self.story_format)
 
         total_seconds = sum(
             scene.duration_seconds
             for scene in production.scenes
         )
 
-        # =========================================================
-        # CURRENT DEVELOPMENT MILESTONE
-        #
-        # Target: 8 minutes
-        # Minimum: 7 minutes
-        # Maximum: 9 minutes
-        # =========================================================
-
-        minimum_seconds = 420
-        target_seconds = 480
-        maximum_seconds = 540
+        minimum_seconds = profile.min_duration
+        target_seconds = 480 if profile.name == "standard" else profile.target_duration
+        maximum_seconds = profile.max_duration
 
         # ---------------------------------------------------------
         # Minimum

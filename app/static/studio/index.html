@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kadhai Koodu Studio — Live Storyboard & Tamil Script Editor</title>
+  <link rel="stylesheet" href="/static/studio/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">கதைக் கூடு</span>
+      <div>
+        <h1>Kadhai Koodu Story Studio</h1>
+        <p class="subtitle">Tamil Children's Screenplay, Storyboard &amp; Selective Render Workbench</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span id="active-production-pill" class="pill pill-muted">No production loaded</span>
+      <span id="health-pill" class="pill pill-ok">Ready</span>
+    </div>
+  </header>
+
+  <main class="studio-grid">
+    <!-- LEFT PANEL: Create & Live SSE Stream -->
+    <section class="panel panel-left">
+      <div class="panel-header">
+        <h2>Create &amp; Live Stream</h2>
+      </div>
+
+      <form id="create-job-form" class="card form-stack">
+        <div class="field-row">
+          <label for="story-title">Title (Optional)</label>
+          <input id="story-title" type="text" placeholder="அன்பான பாட்டி / Kind Grandmother" />
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label for="source-type">Source Type</label>
+            <select id="source-type">
+              <option value="original">original</option>
+              <option value="public_domain">public_domain</option>
+              <option value="licensed">licensed</option>
+              <option value="url">url</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label for="target-stage">Target Stage</label>
+            <select id="target-stage">
+              <option value="media" selected>media (Script + Images)</option>
+              <option value="screenplay">screenplay (Script Only)</option>
+              <option value="video">video (Full MP4)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label for="story-format">Story Format</label>
+          <select id="story-format">
+            <option value="short" selected>Short (60–120s, 6 scenes)</option>
+            <option value="standard">Standard (7–9 min, 18 scenes)</option>
+          </select>
+        </div>
+
+        <div class="field-row" id="url-row" hidden>
+          <label for="story-url">Source URL</label>
+          <input id="story-url" type="url" placeholder="https://example.com/story" />
+        </div>
+
+        <div class="field-row" id="text-row">
+          <label for="story-text">Story Text (Tamil or English)</label>
+          <textarea id="story-text" rows="5" placeholder="ஒரு அழகான தமிழ் கிராமத்தில் அன்பான பாட்டி ஒருவர் வாழ்ந்து வந்தார்..."></textarea>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="rights-confirmed" type="checkbox" checked />
+          <span>Rights confirmed for production</span>
+        </label>
+
+        <button id="generate-btn" type="submit" class="btn btn-primary">Generate Story</button>
+      </form>
+
+      <div class="card stream-card">
+        <div class="card-title-row">
+          <h3>Live Pipeline Progress</h3>
+          <span id="job-stage-label" class="pill pill-muted">Idle</span>
+        </div>
+        <div class="progress-track">
+          <div id="job-progress-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="job-id-label">No active job</span>
+          <span id="job-percent-label">0%</span>
+        </div>
+        <ul id="sse-log" class="sse-log"></ul>
+      </div>
+
+      <div class="card productions-card">
+        <div class="card-title-row">
+          <h3>Recent Productions</h3>
+          <button id="refresh-productions-btn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </div>
+        <ul id="productions-list" class="productions-list">
+          <li class="empty-hint">Loading saved productions...</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- CENTER PANEL: 18-Scene Storyboard & Tamil Script Editor -->
+    <section class="panel panel-center">
+      <div class="panel-header">
+        <div>
+          <h2 id="editor-production-title">Storyboard &amp; Tamil Script Editor</h2>
+          <p id="editor-production-meta" class="muted-text">Select a production or generate a new story to begin editing.</p>
+        </div>
+        <div id="validation-summary-pill" class="pill pill-muted">Unvalidated</div>
+      </div>
+
+      <div id="scene-strip" class="scene-strip">
+        <div class="empty-hint">Scenes will appear here once a production is loaded.</div>
+      </div>
+
+      <div id="scene-editor-empty" class="card empty-state">
+        Select a scene above to inspect and edit its Tamil narration, visual direction, and actions.
+      </div>
+
+      <form id="scene-editor-form" class="card editor-form" hidden>
+        <div class="editor-top-row">
+          <div>
+            <span id="selected-scene-id-badge" class="pill pill-accent">scene_001</span>
+            <span id="selected-scene-order-label" class="muted-text">Order 1</span>
+          </div>
+          <div id="narration-word-badge" class="pill pill-muted">0 / 45 words</div>
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label for="scene-title">Scene Title</label>
+            <input id="scene-title" type="text" />
+          </div>
+          <div class="field-row">
+            <label for="scene-duration">Duration (seconds)</label>
+            <input id="scene-duration" type="number" min="1" max="300" />
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label for="scene-location">Location</label>
+            <input id="scene-location" type="text" />
+          </div>
+          <div class="field-row">
+            <label for="scene-camera">Camera Direction</label>
+            <input id="scene-camera" type="text" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="label-row">
+            <label for="scene-narration">Tamil Narration (TTS Spoken Script)</label>
+            <span id="live-word-hint" class="muted-text"></span>
+          </div>
+          <textarea id="scene-narration" rows="5"></textarea>
+        </div>
+
+        <div class="field-row">
+          <label for="scene-dialogue">Dialogue Lines (one per line)</label>
+          <textarea id="scene-dialogue" rows="2"></textarea>
+        </div>
+
+        <div class="field-row">
+          <label for="scene-visual">Visual Description (Image Prompt Input)</label>
+          <textarea id="scene-visual" rows="3"></textarea>
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label for="scene-actions">Character Actions (one per line)</label>
+            <textarea id="scene-actions" rows="2"></textarea>
+          </div>
+          <div class="field-row">
+            <label for="scene-expressions">Character Expressions (one per line)</label>
+            <textarea id="scene-expressions" rows="2"></textarea>
+          </div>
+        </div>
+
+        <div class="editor-actions">
+          <button id="save-scene-btn" type="submit" class="btn btn-primary">Save Scene</button>
+        </div>
+
+        <div id="validation-feedback" class="validation-box" hidden></div>
+
+        <div class="rewrite-box">
+          <label for="rewrite-instruction">AI Rewrite Selected Scene</label>
+          <div class="rewrite-row">
+            <input id="rewrite-instruction" type="text" placeholder="e.g., Make the grandmother's dialogue warmer and add sensory garden details" />
+            <button id="rewrite-scene-btn" type="button" class="btn btn-secondary">AI Rewrite Scene</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- RIGHT PANEL: Character Bible, Visual Preview & Selective Render -->
+    <section class="panel panel-right">
+      <div class="panel-header">
+        <h2>Preview &amp; Selective Render</h2>
+      </div>
+
+      <div class="card render-controls">
+        <div class="render-buttons">
+          <button id="rerender-images-btn" type="button" class="btn btn-secondary" disabled>Re-Render Images</button>
+          <button id="assemble-video-btn" type="button" class="btn btn-primary" disabled>Assemble Video</button>
+        </div>
+        <p class="muted-text small-note">
+          Uses SHA-256 checkpoints: unchanged scenes are reused automatically; only edited scenes re-render.
+        </p>
+      </div>
+
+      <div class="card preview-card">
+        <div class="card-title-row">
+          <h3>Scene Visual Preview</h3>
+          <span id="preview-scene-label" class="muted-text">No scene selected</span>
+        </div>
+        <div class="media-frame">
+          <img id="scene-image-preview" alt="Scene preview" hidden />
+          <div id="scene-image-placeholder" class="media-placeholder">
+            No rendered PNG available for this scene yet.
+          </div>
+        </div>
+      </div>
+
+      <div class="card video-card">
+        <div class="card-title-row">
+          <h3>Final Assembled Video</h3>
+          <span id="video-status-label" class="muted-text">Not assembled</span>
+        </div>
+        <video id="final-video-player" controls preload="metadata" hidden></video>
+        <div id="final-video-placeholder" class="media-placeholder">
+          Click "Assemble Video" to synthesize narration and build the final MP4.
+        </div>
+      </div>
+
+      <div class="card bible-card">
+        <div class="card-title-row">
+          <h3>Character Bible</h3>
+          <span id="bible-count-label" class="muted-text">0 characters</span>
+        </div>
+        <div id="character-bible-list" class="bible-list">
+          <div class="empty-hint">Character visual anchors appear after media preparation.</div>
+        </div>
+      </div>
+
+      <div class="card qa-card">
+        <div class="card-title-row">
+          <h3>Production QA Report</h3>
+          <span id="qa-score-badge" class="pill pill-muted">--</span>
+        </div>
+        <details id="qa-details" class="qa-details">
+          <summary>View Stage Metrics &amp; Repairs</summary>
+          <div id="qa-metrics-body" class="qa-body">
+            <div class="empty-hint">Load or generate a production to inspect QA metrics.</div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/studio/app.js"></script>
+</body>
+</html>

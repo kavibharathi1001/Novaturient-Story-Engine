@@ -37,3 +37,33 @@ class ProductionStory(StrictSchemaModel):
     global_visual_style: str
     narration_style: str
     music_style: str
+
+
+class SceneBeatOutline(StrictSchemaModel):
+    scene_id: str
+    order: int
+    duration_seconds: int
+    title: str
+    purpose: str
+    location: str
+    characters: list[str]
+    beat_summary: str
+    emotional_tone: str = "warm"
+    transition_hint: str = "fade_out"
+
+
+class SceneSkeleton(StrictSchemaModel):
+    production_id: str
+    title: str
+    tamil_title: str
+    target_duration_minutes: int
+    language: str
+    characters: list[str]
+    global_visual_style: str
+    narration_style: str
+    music_style: str
+    scenes: list[SceneBeatOutline]
+
+
+class ActScenesBatch(StrictSchemaModel):
+    scenes: list[ProductionScene]

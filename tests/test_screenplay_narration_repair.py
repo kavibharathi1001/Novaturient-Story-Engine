@@ -105,7 +105,7 @@ def test_short_narration_repair_succeeds_in_small_batches():
                 }
             )
 
-            assert len(scene_ids) == 1
+            assert 1 <= len(scene_ids) <= 3
 
             # More than the required 45 whitespace-separated words
             # for each 30-second scene.
@@ -144,8 +144,8 @@ def test_short_narration_repair_succeeds_in_small_batches():
         ],
     )
 
-    assert fake_llm.calls
-    assert all(len(call["scene_ids"]) == 1 for call in fake_llm.calls)
+    assert len(fake_llm.calls) == 1
+    assert fake_llm.calls[0]["scene_ids"] == ["S1", "S2"]
 
     assert [scene.scene_id for scene in repaired.scenes] == original_ids
     assert [scene.order for scene in repaired.scenes] == original_orders
@@ -235,4 +235,90 @@ def test_short_narration_is_rejected_and_retry_feedback_is_specific():
     assert len(repaired_scene.narration.split()) >= 45
     assert original.scenes[0].narration == original_narration
     assert repaired is not original
+
+
+def test_grouped_narration_repair_batches_three_and_falls_back_on_batch_failure():
+    long_narration = (
+        "Muthu walked slowly through the beautiful Tamil village every morning. "
+        "He watched the green trees moving gently in the cool breeze. "
+        "The birds sang sweet songs above the quiet village path. "
+        "He smiled warmly when he saw his friendly neighbours nearby. "
+        "Everyone greeted him with kindness and shared happy stories together. "
+        "He continued walking peacefully while enjoying the bright morning sunlight."
+    )
+
+    class GroupedWithFallbackLLM:
+        def __init__(self):
+            self.calls = []
+
+        def generate_structured(
+            self,
+            prompt,
+            response_model,
+            max_completion_tokens=4000,
+        ):
+            import re
+
+            scene_ids = re.findall(
+                r"SCENE_ID:[ \t]*([A-Za-z0-9_-]+)",
+                prompt,
+            )
+            self.calls.append(scene_ids)
+
+            # First grouped batch (S1, S2, S3) succeeds in a single call.
+            if scene_ids == ["S1", "S2", "S3"]:
+                return response_model.model_validate({
+                    "repairs": [
+                        {"scene_id": sid, "narration": long_narration}
+                        for sid in scene_ids
+                    ]
+                })
+
+            # Second grouped batch (S4, S5) simulates a parsing/validation failure,
+            # triggering graceful fallback to batch_size=1 for S4 and S5.
+            if scene_ids == ["S4", "S5"]:
+                raise ValueError("Simulated grouped batch parse error")
+
+            assert len(scene_ids) == 1
+            return response_model.model_validate({
+                "repairs": [
+                    {"scene_id": scene_ids[0], "narration": long_narration}
+                ]
+            })
+
+    scenes = [make_scene(f"S{i}", i) for i in range(1, 6)]
+    production = ProductionStory(
+        production_id="production_grouped_repair",
+        title="Test Story",
+        tamil_title="சோதனைக் கதை",
+        target_duration_minutes=3,
+        language="ta",
+        characters=["C1"],
+        scenes=scenes,
+        global_visual_style="2D cartoon",
+        narration_style="Natural Tamil narration",
+        music_style="Gentle music",
+    )
+
+    llm = GroupedWithFallbackLLM()
+    agent = ScreenplayAgent(llm_provider=llm)
+    errors = [
+        f"NARRATION_TOO_SHORT: Scene S{i} declares 30s but has only 4 narration words"
+        for i in range(1, 6)
+    ]
+
+    repaired = agent.regenerate_with_validation_errors(
+        story=make_story(),
+        previous=production,
+        errors=errors,
+    )
+
+    # Calls: [S1,S2,S3] -> [S4,S5] (failed) -> [S4] -> [S5].
+    assert llm.calls == [
+        ["S1", "S2", "S3"],
+        ["S4", "S5"],
+        ["S4"],
+        ["S5"],
+    ]
+    assert all(len(scene.narration.split()) >= 45 for scene in repaired.scenes)
 
